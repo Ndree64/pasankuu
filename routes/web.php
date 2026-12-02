@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\DictionaryController as AdminDictionaryController;
 use App\Http\Controllers\Admin\LessonBuilderController;
 use App\Http\Controllers\Admin\QuizController as AdminQuizController;
 use App\Http\Controllers\Admin\UnitController;
@@ -9,7 +10,6 @@ use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\LogoutController;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\Learner\DictionaryController;
-use App\Http\Controllers\Learner\LeaderboardController;
 use App\Http\Controllers\Learner\LearningPathController;
 use App\Http\Controllers\Learner\LessonController;
 use App\Http\Controllers\Learner\ProfileController;
@@ -46,7 +46,7 @@ Route::middleware(['auth', 'role:learner'])->prefix('learner')->name('learner.')
     Route::post('/quizzes/{unit}/submit', [LearnerQuizController::class, 'submit'])->name('quizzes.submit');
 
     Route::get('/kamus', [DictionaryController::class, 'index'])->name('dictionary');
-    Route::get('/papan-skor', [LeaderboardController::class, 'index'])->name('leaderboard');
+    Route::redirect('/papan-skor', '/learner/profil')->name('leaderboard');
     Route::get('/profil', [ProfileController::class, 'index'])->name('profile');
 });
 
@@ -57,12 +57,18 @@ Route::middleware(['auth', 'role:validator'])->prefix('validator')->name('valida
     Route::post('/reviews/{review}/request-changes', [ReviewDetailController::class, 'requestChanges'])->name('reviews.request-changes');
     Route::get('/riwayat', [ReviewHistoryController::class, 'index'])->name('history');
     Route::get('/kamus', [ReferenceDictionaryController::class, 'index'])->name('dictionary');
+    Route::post('/kamus/{vocabulary}/approve', [ReferenceDictionaryController::class, 'approve'])->name('dictionary.approve');
+    Route::post('/kamus/{vocabulary}/request-changes', [ReferenceDictionaryController::class, 'requestChanges'])->name('dictionary.request-changes');
 });
 
 Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/units', [UnitController::class, 'index'])->name('units.index');
+    Route::post('/units', [UnitController::class, 'store'])->name('units.store');
+    Route::put('/units/{unit}', [UnitController::class, 'update'])->name('units.update');
+    Route::delete('/units/{unit}', [UnitController::class, 'destroy'])->name('units.destroy');
     Route::post('/units/{unit}/lessons', [UnitController::class, 'storeLesson'])->name('lessons.store');
+    Route::delete('/lessons/{lesson}', [UnitController::class, 'destroyLesson'])->name('lessons.destroy');
 
     Route::get('/lessons/{lesson}', [LessonBuilderController::class, 'edit'])->name('lessons.edit');
     Route::put('/lessons/{lesson}', [LessonBuilderController::class, 'update'])->name('lessons.update');
@@ -90,6 +96,13 @@ Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->grou
     Route::get('/validators', [ValidatorManagementController::class, 'index'])->name('validators.index');
     Route::post('/validators', [ValidatorManagementController::class, 'store'])->name('validators.store');
     Route::patch('/validators/{profile}/toggle-status', [ValidatorManagementController::class, 'toggleStatus'])->name('validators.toggle');
+
+    Route::get('/kamus', [AdminDictionaryController::class, 'index'])->name('dictionary.index');
+    Route::post('/kamus', [AdminDictionaryController::class, 'store'])->name('dictionary.store');
+    Route::put('/kamus/{vocabulary}', [AdminDictionaryController::class, 'update'])->name('dictionary.update');
+    Route::delete('/kamus/{vocabulary}', [AdminDictionaryController::class, 'destroy'])->name('dictionary.destroy');
+    Route::post('/kamus/{vocabulary}/submit-review', [AdminDictionaryController::class, 'submitReview'])->name('dictionary.submit-review');
+    Route::post('/kamus/{vocabulary}/cancel-review', [AdminDictionaryController::class, 'cancelReview'])->name('dictionary.cancel-review');
 });
 
 Route::middleware(['auth', 'role:admin,validator'])->prefix('preview')->name('preview.')->group(function () {

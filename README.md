@@ -14,19 +14,22 @@
 
 Aplikasi ini dibangun sebagai **Modern Monolith** dengan 3 peran (`admin`, `validator`, `learner`) dan **Mode Pratinjau (`/preview`)** *stateless*:
 
-- **Learner (`/learner`):**
-  - Jalur belajar zig-zag 5 Unit dan 25 Lesson berurutan (*Learning Path*).
-  - Pembelajaran fokus (*FocusLayout*) berisi materi singkat, kosakata, contoh kalimat, serta **4 jenis soal terstruktur** (`mc_pasan_to_id`, `mc_id_to_pasan`, `matching` dengan penilaian parsial, `fill_blank`).
-  - **Quiz Unit (15 sampai 20 soal)** dengan ambang kelulusan `75` dan pembukaan otomatis unit berikutnya.
-  - **Rekomendasi Remedial Adaptif:** apabila gagal quiz (`< 75`), sistem mengelompokkan kesalahan berdasarkan `primary_lesson_id`, mengurutkan (`error_count DESC`, `order_number ASC`), dan membuat maksimal 3 tugas remedial terpisah sebelum quiz dapat diulang.
-  - **Gamifikasi & Fitur Pendukung:** `+10 XP` lesson reguler, `+5 XP` remedial, `+25 XP` quiz unit (anti-duplikasi), 5 tier Level, 5 Lencana (`Badge`), Kamus Bahasa Pasan *real-time* (`/learner/kamus`), Papan Skor (`/learner/papan-skor`), dan Profil (`/learner/profil`).
+- **Pelajar (`/learner`):**
+  - Navigasi utama ringkas dengan 3 menu: **Belajar**, **Kamus**, dan **Profil**.
+  - Jalur belajar zig-zag bertahap per unit dan pelajaran (*Learning Path*).
+  - Pembelajaran fokus (*FocusLayout*) berisi materi singkat, kosakata, contoh kalimat, serta **4 jenis soal terstruktur** (`multiple_choice`, `word_order`, `matching` dengan penilaian parsial, `fill_blank`).
+  - **Kuis Unit (15 sampai 20 soal)** dengan ambang kelulusan `75` dan pembukaan otomatis unit berikutnya.
+  - **Rekomendasi Remedial Adaptif:** apabila gagal kuis (`< 75`), sistem mengelompokkan kesalahan berdasarkan `primary_lesson_id`, mengurutkan (`error_count DESC`, `order_number ASC`), dan membuat maksimal 3 tugas remedial terpisah sebelum kuis dapat diulang.
+  - **Gamifikasi & Fitur Pendukung:** `+10 XP` pelajaran reguler, `+5 XP` remedial, `+25 XP` kuis unit (anti-duplikasi), 5 tingkat (*Level*), 5 Lencana (`Badge`), Kamus Bahasa Pasan *real-time* (`/learner/kamus`), serta Profil & Papan Skor Top 5 terintegrasi 2 kolom (`/learner/profil`, sedangkan `/learner/papan-skor` dialihkan ke `/learner/profil`).
 - **Validator (`/validator`):**
-  - Memeriksa antrean pengajuan lesson dan quiz (`pending_review`), memeriksa materi, kosakata, soal, serta kunci jawaban.
+  - Memeriksa antrean pengajuan pelajaran dan kuis (`pending_review`), memeriksa materi, kosakata, soal, serta kunci jawaban.
   - Menyetujui konten (`approved`) atau meminta revisi (`changes_requested`) dengan catatan wajib. Validator tidak dapat menerbitkan konten secara langsung.
   - Mengakses riwayat validasi (`/validator/riwayat`) dan kamus referensi (`/validator/kamus`).
 - **Admin (`/admin`):**
-  - Mengelola 5 Unit, 25 Lesson (*Lesson Builder* dengan urutan aktivitas fleksibel dan penguncian otomatis saat `pending_review`), serta Quiz Unit (15 sampai 20 soal + pemetaan `primary_lesson_id`).
-  - Mengajukan konten ke Validator, menerbitkan konten berstatus `approved`, serta menaikkan `content_version` otomatis saat konten `published` diubah.
+  - Navigasi terpadu 5 menu: **Ringkasan**, **Kurikulum**, **Kamus**, **Validator**, dan **Mode Pratinjau**.
+  - Mengelola **Kamus** (`/admin/kamus`): entri diinput mandiri (kata Pasan, arti, catatan sumber), diajukan ke Validator, dan hanya yang disetujui tampil di Kamus Pelajar (urut abjad, filter huruf awal). Kosakata pada materi pelajaran tidak otomatis masuk kamus.
+  - Mengelola **Kurikulum & Unit** (`/admin/units`) dalam tampilan dropdown/akordeon per unit, lengkap dengan **Tambah Unit**, **Hapus Unit**, **Tambah/Hapus Pelajaran**, pengelolaan soal **Kuis Unit** (15 sampai 20 soal + pemetaan `primary_lesson_id`), serta satu tampilan editor **Kelola Pelajaran** dengan urutan aktivitas (`Naik`/`Turun`) langsung pada kartu aktivitas.
+  - Validasi payload ketat 4 bentuk soal melalui `SaveQuestionRequest`, penguncian otomatis saat `pending_review`, penerbitan konten berstatus `approved`, dan kenaikan `content_version` otomatis saat konten `published` diubah.
   - Mengelola akun Validator (`/admin/validators`) termasuk aktivasi dan penonaktifan (`is_active`).
 - **Mode Pratinjau (`/preview`):**
   - Khusus `admin` dan `validator` untuk menguji lesson dan quiz secara *stateless* (filter `Semua Status` vs `Hanya Terbit`) tanpa menulis data ke tabel progres, percobaan, remedial, atau XP.
@@ -103,11 +106,11 @@ Akses aplikasi di `http://127.0.0.1:8000`.
 
 Seeder `InitialAdminSeeder`, `InitialCurriculumSeeder`, dan `BadgeSeeder` membuat akun serta kerangka awal kurikulum (5 Unit `published`, 25 shell Lesson `draft`, 5 shell Quiz `draft` tanpa materi kosakata awal, dan 5 Badge):
 
-| Peran | Login (Username / Email) | Kata Sandi | Rute Awal |
+| Peran | Login (Username / Email) | Password | Rute Awal |
 | --- | --- | --- | --- |
 | **Admin** | `admin` *(username)* | `password123` | `/admin` |
 | **Validator** | `validator` *(username)* | `password123` | `/validator` |
-| **Learner** | Daftar mandiri lewat `/register` *(email)* | *(pilihan pengguna)* | `/learner` |
+| **Pelajar** | Daftar mandiri lewat `/register` *(email)* | *(pilihan pengguna)* | `/learner` |
 
 ---
 
@@ -119,7 +122,7 @@ Seluruh Unit Test dan Feature Test berjalan di atas database SQLite `:memory:` (
 php artisan test
 ```
 
-Cakupan pengujian meliputi:
+Cakupan pengujian (`27` tes, `368` asersi):
 - Unit Test (`tests/Unit/`): `ScoringServiceTest`, `RecommendationServiceTest`, `GamificationServiceTest`.
 - Feature Test (`tests/Feature/`): `FoundationSmokeTest`, `AuthAndRbacTest`, `AdminContentManagementTest`, `ContentValidationAndPreviewTest`, `LessonLearningAndSecurityTest`, `QuizAndRemedialTest`, `GamificationAndLearnerPagesTest`.
 

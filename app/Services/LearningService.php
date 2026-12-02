@@ -92,7 +92,7 @@ class LearningService
     {
         if ($attempt->status !== AttemptStatus::InProgress) {
             throw ValidationException::withMessages([
-                'attempt' => 'Percobaan lesson ini sudah selesai.',
+                'attempt' => 'Percobaan pelajaran ini sudah selesai.',
             ]);
         }
 
@@ -151,7 +151,7 @@ class LearningService
             foreach ($requiredMaterials as $materialActivity) {
                 if (! $completedActivityIds->contains($materialActivity->id)) {
                     throw ValidationException::withMessages([
-                        'materials' => 'Selesaikan seluruh aktivitas materi terlebih dahulu sebelum mengakhiri lesson.',
+                        'materials' => 'Selesaikan seluruh aktivitas materi terlebih dahulu sebelum mengakhiri pelajaran.',
                     ]);
                 }
             }
@@ -164,7 +164,7 @@ class LearningService
 
             if ($allQuestions->isNotEmpty() && $responses->count() < $allQuestions->count()) {
                 throw ValidationException::withMessages([
-                    'questions' => 'Seluruh soal latihan wajib dijawab sebelum menyelesaikan lesson.',
+                    'questions' => 'Seluruh soal latihan wajib dijawab sebelum menyelesaikan pelajaran.',
                 ]);
             }
 

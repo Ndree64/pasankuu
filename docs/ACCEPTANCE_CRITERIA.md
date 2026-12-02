@@ -16,11 +16,11 @@ Dokumen ini menetapkan **Definition of Done (DoD)** dan kriteria penerimaan peng
 - [ ] Percobaan akses lintas peran (misalnya Learner membuka `/admin`, `/validator`, atau `/preview`) ditolak dengan status HTTP `403 Forbidden`.
 
 ### 1.2 Manajemen Konten (Admin)
-- [ ] Admin dapat mengelola 5 Unit dan 25 Lesson pada `/admin/units`.
-- [ ] Admin dapat menambahkan aktivitas `material` dan `exercise` serta mengubah urutan (`Naik`/`Turun`) secara fleksibel pada Builder Lesson (`/admin/lessons/{lesson}`).
+- [ ] Admin dapat mengelola seluruh Unit (termasuk tambah dan hapus Unit), Pelajaran, serta Kuis Unit dalam satu menu Kurikulum (`/admin/units` & `/admin/quizzes`).
+- [ ] Admin dapat menambahkan aktivitas `material` dan `exercise`, mengubah urutan (`Naik`/`Turun`), serta menghapus aktivitas langsung pada halaman Kelola Pelajaran (`/admin/lessons/{lesson}`).
 - [ ] Admin dapat mengelola kosakata Bahasa Pasan, arti, kategori, contoh kalimat, dan terjemahan.
-- [ ] Admin dapat membuat **4 jenis soal terstruktur** (`mc_pasan_to_id`, `mc_id_to_pasan`, `matching`, `fill_blank`) beserta kunci jawaban dan bobot nilainya.
-- [ ] Manajemen Quiz Unit (`/admin/quizzes`) memvalidasi jumlah soal dalam rentang **15–20 soal** serta mewajibkan setiap soal memiliki tepat satu `primary_lesson_id`.
+- [ ] Admin dapat membuat **4 jenis soal terstruktur** (`multiple_choice`, `word_order`, `matching`, `fill_blank`) beserta kunci jawaban dan bobot nilainya yang divalidasi oleh `SaveQuestionRequest`.
+- [ ] Manajemen Kuis Unit (`/admin/quizzes`) memvalidasi jumlah soal dalam rentang **15–20 soal** serta mewajibkan setiap soal memiliki tepat satu `primary_lesson_id`.
 - [ ] Mengubah konten yang sudah `published` otomatis menaikkan `content_version` dan mengembalikan status ke `draft`.
 
 ### 1.3 Validasi Konten (Validator)
@@ -36,7 +36,7 @@ Dokumen ini menetapkan **Definition of Done (DoD)** dan kriteria penerimaan peng
 - [ ] Learning Path `/learner` menampilkan jalur zig-zag 5 unit dengan status node akurat (`Selesai`, `Aktif`, `Terkunci`, `Belum Terbit`, `Quiz Unit`).
 - [ ] Aktivitas dalam lesson tampil berurutan sesuai `order_number` pada `FocusLayout` tanpa navigasi global.
 - [ ] Materi singkat dapat ditandai selesai saat Learner menekan `Tandai Selesai & Lanjut`.
-- [ ] **Keempat jenis soal latihan** (`mc_pasan_to_id`, `mc_id_to_pasan`, `matching`, `fill_blank`) dapat dikerjakan secara interaktif di React, dikirim ke server melalui Inertia, dinilai di server, dan menampilkan umpan balik serta pembahasan.
+- [ ] **Keempat jenis soal latihan** (`multiple_choice`, `word_order`, `matching`, `fill_blank`) dapat dikerjakan secara interaktif di React, dikirim ke server melalui Inertia, dinilai di server, dan menampilkan umpan balik serta pembahasan.
 - [ ] Soal mencocokkan pasangan mendukung penilaian parsial per pasangan benar.
 - [ ] Kunci jawaban tidak pernah muncul di HTML, DOM, Network payload, maupun objek `props` Inertia (`data-page`) pada sisi Learner.
 - [ ] Lesson dinyatakan lulus hanya jika: semua materi wajib selesai, semua soal terjawab, dan nilai akhir $\ge 75$.
@@ -53,17 +53,18 @@ Dokumen ini menetapkan **Definition of Done (DoD)** dan kriteria penerimaan peng
 - [ ] Setelah seluruh remedial lulus ($\ge 75$), akses mengulang Quiz Unit terbuka kembali.
 - [ ] Unit yang sudah pernah terbuka tidak pernah terkunci kembali.
 
-### 1.6 Gamifikasi, Kamus, Papan Skor, & Profil
-- [ ] Lulus lesson reguler pertama kali memberikan `+10 XP`, remedial lesson pertama kali `+5 XP`, dan Quiz Unit pertama kali `+25 XP`.
+### 1.6 Gamifikasi, Kamus, Profil, & Papan Skor
+- [ ] Lulus pelajaran reguler pertama kali memberikan `+10 XP`, remedial pertama kali `+5 XP`, dan Kuis Unit pertama kali `+25 XP`.
 - [ ] Aktivitas gagal atau pengulangan aktivitas yang sudah mendapat XP menghasilkan `+0 XP` (dijamin oleh unique constraint di `xp_transactions`).
-- [ ] Halaman `/learner/kamus` mendukung pencarian real-time (debounced Inertia visit) dan filter unit serta hanya menampilkan kosakata tervalidasi bagi Learner.
-- [ ] Halaman `/learner/papan-skor` menampilkan podium top 3 dan peringkat seluruh Learner berdasarkan Total XP dengan sorotan baris aktif.
-- [ ] Halaman `/learner/profil` menampilkan Total XP, Level, Lencana (`Badge`), riwayat Quiz Unit, dan riwayat transaksi XP.
+- [ ] Admin dapat menambah, mengubah, menghapus, dan mengajukan entri kamus mandiri di `/admin/kamus`; Validator menyetujui atau meminta revisi di `/validator/kamus`.
+- [ ] Halaman `/learner/kamus` mendukung pencarian real-time (debounced Inertia visit), filter huruf awal, urutan abjad, dan hanya menampilkan entri kamus tervalidasi. Kosakata materi pelajaran tidak muncul di kamus.
+- [ ] Halaman `/learner/profil` (rute `/learner/papan-skor` dialihkan ke halaman ini) menampilkan Total XP, Tingkat, Lencana (`Badge`), riwayat Kuis Unit, riwayat transaksi XP, serta Papan Skor Top 5 pada `rightRail` beserta peringkat pengguna aktif.
+- [ ] Halaman tanpa `rightRail` (Admin, Validator, Kamus) memakai lebar konten terpusat `max-w-[1120px] mx-auto` di desktop.
 
 ### 1.7 Mode Pratinjau (`/preview`)
 - [ ] Hanya dapat diakses oleh `admin` dan `validator`.
 - [ ] Menampilkan banner sticky `Mode Pratinjau: progres tidak disimpan` serta filter `Semua Status` vs `Hanya Terbit`.
-- [ ] Menjalankan lesson dan quiz melalui `/preview` tidak membuat atau mengubah baris apa pun di `lesson_attempts`, `quiz_attempts`, `learner_lesson_progress`, `remedial_assignments`, maupun `xp_transactions`.
+- [ ] Menjalankan pelajaran dan kuis melalui `/preview` tidak membuat atau mengubah baris apa pun di `lesson_attempts`, `quiz_attempts`, `learner_lesson_progress`, `remedial_assignments`, maupun `xp_transactions`.
 
 ---
 
@@ -81,4 +82,4 @@ Dokumen ini menetapkan **Definition of Done (DoD)** dan kriteria penerimaan peng
 - [ ] Seluruh warna mengikuti token `@theme` di `resources/css/app.css` dengan kontras teks memenuhi WCAG AA (teks di atas `--color-accent` selalu `--color-ink`, bukan putih).
 - [ ] Status tidak pernah hanya mengandalkan warna (selalu disertai label atau ikon).
 - [ ] Target sentuh tombol/kontrol minimal `44px x 44px` dengan efek tekan taktil `translateY(4px)` dan dukungan `prefers-reduced-motion`.
-- [ ] Responsif pada 3 rentang layar: Mobile ($< 768\text{px}$ dengan 4-tab bottom nav), Tablet ($768\text{--}1023\text{px}$ dengan sidebar `224px`), dan Desktop ($\ge 1024\text{px}$ dengan sidebar `248px` + rail kanan pada `xl`).
+- [ ] Responsif pada 3 rentang layar: Mobile ($< 768\text{px}$ dengan 3-tab bottom nav untuk Pelajar dan 4-tab untuk Admin/Validator), Tablet ($768\text{--}1023\text{px}$ dengan sidebar `224px`), dan Desktop ($\ge 1024\text{px}$ dengan sidebar `248px` + rail kanan pada `xl` atau `max-w-[1120px]` terpusat).

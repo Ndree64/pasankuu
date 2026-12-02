@@ -20,7 +20,7 @@ function PreviewLessonNode({ unitOrder, lesson, index }) {
                     </span>
                     <Link
                         href={`/preview/lessons/${lesson.id}`}
-                        aria-label={`Simulasi Lesson ${unitOrder}.${lesson.order_number}: ${lesson.title}`}
+                        aria-label={`Simulasi Pelajaran ${unitOrder}.${lesson.order_number}: ${lesson.title}`}
                         className="w-[84px] h-[84px] rounded-full tactile-accent border-2 border-accent-border flex items-center justify-center"
                     >
                         <Play className="w-8 h-8 text-ink fill-ink ml-0.5" aria-hidden="true" />
@@ -29,7 +29,7 @@ function PreviewLessonNode({ unitOrder, lesson, index }) {
             ) : (
                 <Link
                     href={`/preview/lessons/${lesson.id}`}
-                    aria-label={`Simulasi Lesson ${unitOrder}.${lesson.order_number}: ${lesson.title} (${lesson.status})`}
+                    aria-label={`Simulasi Pelajaran ${unitOrder}.${lesson.order_number}: ${lesson.title}`}
                     className="w-[72px] h-[72px] rounded-full bg-surface border-2 border-dashed border-accent-border flex items-center justify-center text-ink hover:bg-accent-tint transition-colors"
                 >
                     {lesson.status === 'approved' ? (
@@ -41,7 +41,7 @@ function PreviewLessonNode({ unitOrder, lesson, index }) {
             )}
 
             <p className="mt-2.5 text-xs font-bold text-ink-soft">
-                Lesson {unitOrder}.{lesson.order_number} (v{lesson.content_version})
+                Pelajaran {unitOrder}.{lesson.order_number} (v{lesson.content_version})
             </p>
             <p className="text-sm font-bold text-ink leading-snug">{lesson.title}</p>
             <div className="mt-1.5">
@@ -89,7 +89,7 @@ export default function PreviewPath({ units, filter }) {
                     <span>Tentang Mode Pratinjau</span>
                 </div>
                 <p className="text-sm text-ink-soft leading-relaxed">
-                    Tata letak di halaman ini mengikuti jalur belajar Learner. Anda dapat mencoba lesson maupun quiz status apa pun tanpa batasan kunci urutan dan tanpa mengubah database.
+                    Tata letak di halaman ini mengikuti jalur belajar Pelajar. Anda dapat mencoba pelajaran maupun kuis status apa pun tanpa batasan kunci urutan dan tanpa mengubah basis data.
                 </p>
             </div>
 
@@ -122,14 +122,14 @@ export default function PreviewPath({ units, filter }) {
                         Jalur Belajar Bahasa Pasan (Pratinjau)
                     </h1>
                     <p className="text-sm sm:text-[15px] text-ink-soft mt-1">
-                        Klik node lesson atau piala Quiz Unit mana saja untuk menguji materi dan penilaian tanpa menyimpan progres.
+                        Klik butir pelajaran atau piala Kuis Bagian mana saja untuk menguji materi dan penilaian tanpa menyimpan progres.
                     </p>
                 </div>
 
                 {units.length === 0 ? (
                     <EmptyState
                         title="Belum ada konten pada filter ini"
-                        description="Ubah filter ke Semua Status untuk melihat lesson yang masih berstatus Draf atau Menunggu Review."
+                        description="Ubah filter ke Semua Status untuk melihat pelajaran yang masih berstatus Draf atau Menunggu Tinjauan."
                     />
                 ) : (
                     <div className="space-y-10">
@@ -139,7 +139,7 @@ export default function PreviewPath({ units, filter }) {
                                     <div className="flex flex-wrap items-start justify-between gap-3">
                                         <div className="space-y-1 max-w-xl">
                                             <p className="text-xs font-bold uppercase tracking-[0.08em] text-white/90">
-                                                UNIT {unit.order_number}
+                                                BAGIAN {unit.order_number}
                                             </p>
                                             <h2 className="font-display text-xl sm:text-[22px] font-bold text-white leading-snug">
                                                 {unit.title}
@@ -161,7 +161,7 @@ export default function PreviewPath({ units, filter }) {
                                 <div className="flex flex-col items-center gap-7 py-2">
                                     {unit.lessons.length === 0 ? (
                                         <p className="text-sm text-ink-soft py-2">
-                                            Belum ada lesson yang cocok dengan filter aktif di unit ini.
+                                            Belum ada pelajaran yang cocok dengan filter aktif di bagian ini.
                                         </p>
                                     ) : (
                                         unit.lessons.map((lesson, idx) => (
@@ -178,7 +178,7 @@ export default function PreviewPath({ units, filter }) {
                                         <div className="flex flex-col items-center text-center max-w-[240px] pt-2">
                                             <div className="flex flex-col items-center gap-2">
                                                 <span className="px-3 py-1 rounded-[8px] bg-surface border border-accent-border text-[11px] font-bold uppercase tracking-wider text-ink shadow-focal">
-                                                    SIMULASI QUIZ
+                                                    SIMULASI KUIS
                                                 </span>
                                                 <Link
                                                     href={`/preview/quizzes/${unit.id}`}
@@ -189,7 +189,7 @@ export default function PreviewPath({ units, filter }) {
                                                 </Link>
                                             </div>
                                             <p className="mt-2.5 text-xs font-bold text-ink-soft">
-                                                Evaluasi Unit {unit.order_number}
+                                                Evaluasi Bagian {unit.order_number}
                                             </p>
                                             <p className="text-sm font-bold text-ink">{unit.quiz.title}</p>
                                             <div className="mt-1.5">

@@ -90,8 +90,8 @@ Setiap lesson berisi urutan aktivitas (`lesson_activities`) bertipe `material` a
 
 ### 4.2 Jenis Soal Terstruktur (Latihan & Quiz)
 Sistem mendukung **4 jenis soal terstruktur**:
-1. Pilihan ganda Bahasa Pasan ke Bahasa Indonesia.
-2. Pilihan ganda Bahasa Indonesia ke Bahasa Pasan.
+1. Pilihan ganda (mencakup terjemahan Bahasa Pasan ↔ Bahasa Indonesia).
+2. Susun kata (menyusun balok kata menjadi ungkapan atau kalimat yang tepat; mendukung kata pengecoh dengan penilaian eksak).
 3. Mencocokkan pasangan kosakata dan arti (mendukung penilaian parsial per pasangan).
 4. Melengkapi ungkapan atau kalimat rumpang.
 
@@ -148,7 +148,7 @@ $$\text{Total XP} = \sum \text{XP transaksi}$$
 - **Level:** Dihitung berdasarkan akumulasi Total XP pada halaman Profil Learner.
 - **Lencana (Badge):** Penghargaan pencapaian belajar (misalnya lulus lesson pertama, menyelesaikan unit pertama, menuntaskan remedial pertama, dan menuntaskan seluruh kurikulum).
 - **Papan Skor (`/learner/papan-skor`):** Menampilkan podium 3 teratas dan daftar peringkat Learner berdasarkan Total XP.
-- **Kamus (`/learner/kamus`):** Pencarian kosakata Bahasa Pasan *real-time* beserta filter unit (`Semua`, `Unit 1`, `Unit 2`, `Unit 3`, `Unit 4-5`), arti Bahasa Indonesia, kategori, contoh kalimat, dan status validasi (hanya menampilkan kosakata tervalidasi untuk Learner).
+- **Kamus (`/learner/kamus`):** Pencarian kosakata Bahasa Pasan *real-time* beserta filter huruf awal (abjad), arti Bahasa Indonesia, dan catatan sumber. Entri kamus diinput mandiri oleh Admin (`/admin/kamus`), disetujui Validator, dan hanya entri tervalidasi yang tampil untuk Learner. Kosakata pada materi pelajaran tidak otomatis masuk kamus.
 
 ---
 

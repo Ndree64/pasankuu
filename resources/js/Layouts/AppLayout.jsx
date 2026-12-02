@@ -3,14 +3,12 @@ import { Link, router, usePage } from '@inertiajs/react';
 import {
     BookOpen,
     BookMarked,
-    Trophy,
     User,
     ClipboardCheck,
     History,
     Eye,
     LayoutDashboard,
     Layers,
-    FileQuestion,
     Users,
     LogOut,
     CheckCircle2,
@@ -24,14 +22,14 @@ function getNavConfig(role) {
             sectionLabel: 'PANEL ADMIN',
             mobileTabs: [
                 { label: 'Ringkasan', href: '/admin', match: '/admin', exact: true, Icon: LayoutDashboard },
-                { label: 'Kurikulum', href: '/admin/units', match: '/admin/units', Icon: Layers },
-                { label: 'Quiz Unit', href: '/admin/quizzes', match: '/admin/quizzes', Icon: FileQuestion },
+                { label: 'Kurikulum', href: '/admin/units', matches: ['/admin/units', '/admin/lessons', '/admin/quizzes'], Icon: Layers },
+                { label: 'Kamus', href: '/admin/kamus', match: '/admin/kamus', Icon: BookMarked },
                 { label: 'Validator', href: '/admin/validators', match: '/admin/validators', Icon: Users },
             ],
             sidebarItems: [
                 { label: 'Ringkasan', href: '/admin', match: '/admin', exact: true, Icon: LayoutDashboard },
-                { label: 'Kurikulum', href: '/admin/units', match: '/admin/units', Icon: Layers },
-                { label: 'Quiz Unit', href: '/admin/quizzes', match: '/admin/quizzes', Icon: FileQuestion },
+                { label: 'Kurikulum', href: '/admin/units', matches: ['/admin/units', '/admin/lessons', '/admin/quizzes'], Icon: Layers },
+                { label: 'Kamus', href: '/admin/kamus', match: '/admin/kamus', Icon: BookMarked },
                 { label: 'Validator', href: '/admin/validators', match: '/admin/validators', Icon: Users },
                 { label: 'Mode Pratinjau', href: '/preview', match: '/preview', Icon: Eye },
             ],
@@ -48,7 +46,7 @@ function getNavConfig(role) {
                 { label: 'Pratinjau', href: '/preview', match: '/preview', Icon: Eye },
             ],
             sidebarItems: [
-                { label: 'Antrean Review', href: '/validator', match: '/validator', exact: true, Icon: ClipboardCheck },
+                { label: 'Antrean Tinjauan', href: '/validator', match: '/validator', exact: true, Icon: ClipboardCheck },
                 { label: 'Riwayat Validasi', href: '/validator/riwayat', match: '/validator/riwayat', Icon: History },
                 { label: 'Kamus Referensi', href: '/validator/kamus', match: '/validator/kamus', Icon: BookMarked },
                 { label: 'Mode Pratinjau', href: '/preview', match: '/preview', Icon: Eye },
@@ -61,24 +59,29 @@ function getNavConfig(role) {
         mobileTabs: [
             { label: 'Belajar', href: '/learner', match: '/learner', exact: true, Icon: BookOpen },
             { label: 'Kamus', href: '/learner/kamus', match: '/learner/kamus', Icon: BookMarked },
-            { label: 'Papan Skor', href: '/learner/papan-skor', match: '/learner/papan-skor', Icon: Trophy },
             { label: 'Profil', href: '/learner/profil', match: '/learner/profil', Icon: User },
         ],
         sidebarItems: [
             { label: 'Belajar', href: '/learner', match: '/learner', exact: true, Icon: BookOpen },
             { label: 'Kamus', href: '/learner/kamus', match: '/learner/kamus', Icon: BookMarked },
-            { label: 'Papan Skor', href: '/learner/papan-skor', match: '/learner/papan-skor', Icon: Trophy },
             { label: 'Profil', href: '/learner/profil', match: '/learner/profil', Icon: User },
         ],
     };
 }
+
+const ROLE_LABELS = {
+    learner: 'Pelajar',
+    validator: 'Validator',
+    admin: 'Admin',
+};
 
 function isRouteActive(url, item) {
     const cleanUrl = url.split('?')[0];
     if (item.exact) {
         return cleanUrl === item.match;
     }
-    return cleanUrl === item.match || cleanUrl.startsWith(item.match + '/');
+    const prefixes = item.matches || [item.match];
+    return prefixes.some((prefix) => cleanUrl === prefix || cleanUrl.startsWith(prefix + '/'));
 }
 
 export default function AppLayout({
@@ -147,7 +150,7 @@ export default function AppLayout({
                     <div className="px-3 py-2 rounded-[12px] bg-surface-soft border border-border-subtle">
                         <p className="text-sm font-semibold text-ink truncate">{user?.full_name}</p>
                         <div className="flex items-center justify-between gap-2 mt-1">
-                            <span className="text-xs uppercase font-semibold text-ink-soft">{role}</span>
+                            <span className="text-xs uppercase font-semibold text-ink-soft">{ROLE_LABELS[role] ?? role}</span>
                             {role === 'learner' && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[8px] bg-accent text-ink text-xs font-bold">
                                     <Sparkles className="w-3 h-3" aria-hidden="true" />
@@ -239,7 +242,7 @@ export default function AppLayout({
                 {/* Main Content Container */}
                 <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 md:px-7 py-5 md:py-7 pb-24 md:pb-8">
                     {(flash.success || flash.error) && (
-                        <div className="mb-5 space-y-2 max-w-[896px]">
+                        <div className={`mb-5 space-y-2 ${rightRail ? 'max-w-[896px]' : 'max-w-[1120px] mx-auto'}`}>
                             {flash.success && (
                                 <div
                                     role="status"
@@ -261,21 +264,25 @@ export default function AppLayout({
                         </div>
                     )}
 
-                    <div className="flex flex-col xl:flex-row gap-6 items-start">
-                        <div className="w-full max-w-[896px] min-w-0 flex-1">{children}</div>
-                        {rightRail && (
+                    {rightRail ? (
+                        <div className="flex flex-col xl:flex-row gap-6 items-start">
+                            <div className="w-full max-w-[896px] min-w-0 flex-1">{children}</div>
                             <aside className="w-full xl:w-[360px] shrink-0 space-y-4">
                                 {rightRail}
                             </aside>
-                        )}
-                    </div>
+                        </div>
+                    ) : (
+                        <div className="w-full max-w-[1120px] mx-auto min-w-0">{children}</div>
+                    )}
                 </main>
             </div>
 
-            {/* Mobile Bottom Navigation (4 tabs, height 68px) */}
+            {/* Mobile Bottom Navigation */}
             <nav
                 aria-label="Navigasi bawah"
-                className="md:hidden fixed bottom-0 inset-x-0 z-30 h-[68px] bg-surface border-t border-border-subtle shadow-focal grid grid-cols-4"
+                className={`md:hidden fixed bottom-0 inset-x-0 z-30 h-[68px] bg-surface border-t border-border-subtle shadow-focal grid ${
+                    nav.mobileTabs.length === 3 ? 'grid-cols-3' : 'grid-cols-4'
+                }`}
             >
                 {nav.mobileTabs.map((item) => {
                     const active = isRouteActive(url, item);

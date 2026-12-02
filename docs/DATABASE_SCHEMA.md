@@ -141,14 +141,18 @@ Menyimpan profil aplikasi, peran RBAC, dan status aktif akun (termasuk aktivasi/
 ### C. Kosakata, Contoh, dan Kamus
 
 #### 7. `vocabularies`
+Tabel ini menampung dua jenis baris yang dibedakan oleh `first_lesson_id`:
+- **Entri Kamus mandiri** (`first_lesson_id` = NULL): diinput Admin lewat `/admin/kamus`, divalidasi Validator, dan hanya yang `approved` tampil di Kamus Learner. Kolom `unit_id` dan `category` tidak dipakai.
+- **Kosakata materi** (`first_lesson_id` terisi): milik satu pelajaran, dibuat dari editor materi, dihapus bersama pelajarannya, dan tidak tampil di Kamus.
+
 | Kolom | Tipe Data | Keterangan |
 | --- | --- | --- |
 | `id` | UUID (PK) | Identitas kosakata |
-| `unit_id` | UUID NULL (FK -> `units.id`) | Unit pengenalan (mempermudah filter Kamus per unit) |
-| `first_lesson_id` | UUID NULL (FK -> `lessons.id`) | Lesson pengenalan pertama |
+| `unit_id` | UUID NULL (FK -> `units.id`) | Unit pengenalan kosakata materi (NULL untuk entri Kamus) |
+| `first_lesson_id` | UUID NULL (FK -> `lessons.id`) | Pelajaran pemilik kosakata materi (NULL untuk entri Kamus mandiri) |
 | `pasan_word` | VARCHAR(200) | Kata/ungkapan Bahasa Pasan |
 | `indonesian_meaning` | VARCHAR(255) | Arti dalam Bahasa Indonesia |
-| `category` | VARCHAR(100) NULL | Kategori kosakata (sapaan, angka, keluarga, dll.) |
+| `category` | VARCHAR(100) NULL | Kategori kosakata materi (tidak dipakai pada Kamus) |
 | `source_note` | TEXT NULL | Catatan/sumber referensi validasi bahasa |
 | `validation_status` | ENUM(`draft`, `pending_review`, `approved`, `changes_requested`) | Status validasi kosakata |
 | `created_at`, `updated_at` | TIMESTAMP | Waktu pembuatan & pembaruan |
@@ -179,7 +183,7 @@ Menyimpan profil aplikasi, peran RBAC, dan status aktif akun (termasuk aktivasi/
 | --- | --- | --- |
 | `id` | UUID (PK) | Identitas soal latihan |
 | `activity_id` | UUID (FK -> `lesson_activities.id`) | Aktivitas bertipe `exercise` |
-| `question_type` | ENUM(`mc_pasan_to_id`, `mc_id_to_pasan`, `matching`, `fill_blank`) | **4 jenis soal terstruktur** |
+| `question_type` | ENUM(`multiple_choice`, `word_order`, `matching`, `fill_blank`) | **4 jenis soal terstruktur** |
 | `question_text` | TEXT | Teks pertanyaan |
 | `question_data` | JSON | Data tampilan soal (opsi, pasangan kiri/kanan, atau teks rumpang) — tanpa kunci jawaban |
 | `explanation` | TEXT NULL | Pembahasan jawaban yang tampil setelah pemeriksaan |
@@ -214,7 +218,7 @@ Menyimpan profil aplikasi, peran RBAC, dan status aktif akun (termasuk aktivasi/
 | `id` | UUID (PK) | Identitas soal quiz |
 | `quiz_id` | UUID (FK -> `unit_quizzes.id`) | Quiz induk (15–20 soal per quiz) |
 | `primary_lesson_id` | UUID (FK -> `lessons.id`) | Lesson sumber utama untuk rekomendasi remedial |
-| `question_type` | ENUM(`mc_pasan_to_id`, `mc_id_to_pasan`, `matching`, `fill_blank`) | **4 jenis soal terstruktur** |
+| `question_type` | ENUM(`multiple_choice`, `word_order`, `matching`, `fill_blank`) | **4 jenis soal terstruktur** |
 | `question_text` | TEXT | Teks pertanyaan |
 | `question_data` | JSON | Data tampilan soal (tanpa kunci jawaban) |
 | `explanation` | TEXT NULL | Pembahasan soal |
@@ -378,17 +382,24 @@ Menyimpan profil aplikasi, peran RBAC, dan status aktif akun (termasuk aktivasi/
 
 ## 4. Kontrak Format JSON Soal & Kunci Jawaban (4 Jenis Soal)
 
-### 4.1 Pilihan Ganda (`mc_pasan_to_id` / `mc_id_to_pasan`)
+### 4.1 Pilihan Ganda (`multiple_choice`)
+*(Mencakup terjemahan Bahasa Pasan -> Bahasa Indonesia dan Bahasa Indonesia -> Bahasa Pasan)*
 - **`question_data`:** `{"options": [{"id": "A", "label": "..."}, {"id": "B", "label": "..."}, {"id": "C", "label": "..."}, {"id": "D", "label": "..."}]}`
 - **`answer_key`:** `{"correct_option": "B"}`
 - **`response_data`:** `{"selected_option": "B"}`
 
-### 4.2 Mencocokkan Pasangan (`matching`)
+### 4.2 Susun Kata (`word_order`)
+*(Mendukung kata pengecoh di bank kata; dinilai eksak)*
+- **`question_data`:** `{"words": [{"id": "W1", "text": "ren"}, {"id": "W2", "text": "ya'"}, {"id": "W3", "text": "kumu"}, {"id": "W4", "text": "se"}]}`
+- **`answer_key`:** `{"correct_order": ["W2", "W1"]}`
+- **`response_data`:** `{"ordered_words": ["W2", "W1"]}`
+
+### 4.3 Mencocokkan Pasangan (`matching`)
 - **`question_data`:** `{"left_items": [{"id": "L1", "text": "..."}], "right_items": [{"id": "R1", "text": "..."}]}`
 - **`answer_key`:** `{"pairs": {"L1": "R2", "L2": "R1", "L3": "R3"}}`
 - **`response_data`:** `{"pairs": {"L1": "R2", "L2": "R3", "L3": "R1"}}` *(Penilaian parsial: $\text{earned\_points} = \frac{\text{jumlah\_benar}}{\text{total\_pasangan}} \times \text{points}$)*
 
-### 4.3 Melengkapi Ungkapan (`fill_blank`)
+### 4.4 Melengkapi Ungkapan (`fill_blank`)
 - **`question_data`:** `{"template": "___ kabar?", "choices": [{"id": "A", "label": "..."}, {"id": "B", "label": "..."}]}`
 - **`answer_key`:** `{"correct_choice": "A"}`
 - **`response_data`:** `{"selected_choice": "A"}`

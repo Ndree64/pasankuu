@@ -2,8 +2,8 @@ import React from 'react';
 import { CheckCircle2 } from 'lucide-react';
 
 const QUESTION_TYPE_LABELS = {
-    mc_pasan_to_id: 'Pilihan Ganda (Pasan ke Indonesia)',
-    mc_id_to_pasan: 'Pilihan Ganda (Indonesia ke Pasan)',
+    multiple_choice: 'Pilihan Ganda',
+    word_order: 'Susun Kata',
     matching: 'Mencocokkan Pasangan',
     fill_blank: 'Melengkapi Kalimat Rumpang',
 };
@@ -17,7 +17,7 @@ export default function QuestionSummary({ question }) {
     const qData = question.question_data || {};
     const aKey = question.answer_key || {};
 
-    if (qType === 'mc_pasan_to_id' || qType === 'mc_id_to_pasan') {
+    if (qType === 'multiple_choice') {
         const correctId = aKey.correct_option;
         const options = qData.options || [];
 
@@ -42,6 +42,43 @@ export default function QuestionSummary({ question }) {
                         </div>
                     );
                 })}
+            </div>
+        );
+    }
+
+    if (qType === 'word_order') {
+        const words = qData.words || [];
+        const wordMap = Object.fromEntries(words.map((w) => [w.id, w.text]));
+        const correctOrder = aKey.correct_order || [];
+
+        return (
+            <div className="space-y-2">
+                <div className="flex flex-wrap gap-1.5">
+                    {words.map((w) => {
+                        const isUsed = correctOrder.includes(w.id);
+                        return (
+                            <span
+                                key={w.id}
+                                className={`px-2.5 py-1 rounded-[8px] border text-xs ${
+                                    isUsed
+                                        ? 'bg-surface border-border-control text-ink font-semibold'
+                                        : 'bg-surface-soft border-border-subtle text-ink-soft'
+                                }`}
+                            >
+                                {w.text}
+                            </span>
+                        );
+                    })}
+                </div>
+                {correctOrder.length > 0 && (
+                    <div className="px-3 py-2 rounded-[10px] bg-success-tint border border-success text-sm flex items-center justify-between gap-2 text-ink">
+                        <span>
+                            <strong>Kunci urutan:</strong>{' '}
+                            {correctOrder.map((id) => wordMap[id] || id).join(' ')}
+                        </span>
+                        <CheckCircle2 className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
+                    </div>
+                )}
             </div>
         );
     }

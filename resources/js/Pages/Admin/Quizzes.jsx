@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Head, router } from '@inertiajs/react';
-import { Plus, Send, Globe, RotateCcw, Lock, AlertCircle } from 'lucide-react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { ArrowLeft, Plus, Send, Globe, RotateCcw, Lock, AlertCircle } from 'lucide-react';
 import AppLayout from '../../Layouts/AppLayout';
 import StatusBadge from '../../Components/UI/StatusBadge';
 import ProgressBar from '../../Components/UI/ProgressBar';
@@ -10,6 +10,7 @@ import QuestionSummary, { questionTypeLabel } from '../../Components/UI/Question
 import QuestionEditor from '../../Components/Admin/QuestionEditor';
 
 export default function Quizzes({ units, selected_unit_id, unit_lessons, selected_quiz }) {
+    const { errors } = usePage().props;
     const [showAdd, setShowAdd] = useState(false);
     const [editingId, setEditingId] = useState(null);
 
@@ -18,22 +19,30 @@ export default function Quizzes({ units, selected_unit_id, unit_lessons, selecte
 
     return (
         <AppLayout>
-            <Head title="Manajemen Quiz Unit" />
+            <Head title="Manajemen Kuis Bagian" />
 
             <div className="space-y-6">
+                <Link
+                    href="/admin/units"
+                    className="inline-flex items-center gap-1.5 min-h-11 text-sm font-bold text-ink-soft hover:text-ink"
+                >
+                    <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                    <span>Kembali ke Kurikulum</span>
+                </Link>
+
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
                         <h1 className="font-display text-2xl sm:text-[28px] font-bold text-ink">
-                            Manajemen Quiz Unit
+                            Manajemen Kuis Bagian
                         </h1>
                         <p className="text-sm text-ink-soft mt-1">
-                            Setiap Quiz Unit wajib berisi 15 sampai 20 soal dan dipetakan ke satu lesson sumber utama.
+                            Setiap Kuis Bagian wajib berisi 15 sampai 20 soal dan dipetakan ke satu pelajaran sumber utama.
                         </p>
                     </div>
 
                     <div>
                         <label htmlFor="unit_selector" className="sr-only">
-                            Pilih Unit
+                            Pilih Bagian
                         </label>
                         <select
                             id="unit_selector"
@@ -43,7 +52,7 @@ export default function Quizzes({ units, selected_unit_id, unit_lessons, selecte
                         >
                             {units.map((u) => (
                                 <option key={u.id} value={u.id}>
-                                    Unit {u.order_number}: {u.title}
+                                    Bagian {u.order_number}: {u.title}
                                 </option>
                             ))}
                         </select>
@@ -89,7 +98,7 @@ export default function Quizzes({ units, selected_unit_id, unit_lessons, selecte
                                             onClick={() => router.post(`/admin/quizzes/${selected_quiz.id}/publish`)}
                                         >
                                             <Globe className="w-4 h-4" aria-hidden="true" />
-                                            <span>Terbitkan Quiz</span>
+                                            <span>Terbitkan Kuis</span>
                                         </TactileButton>
                                     )}
                                 </div>
@@ -99,7 +108,7 @@ export default function Quizzes({ units, selected_unit_id, unit_lessons, selecte
                                 value={Math.min(15, questionCount)}
                                 max={15}
                                 tone={isCountValid ? 'success' : 'accent'}
-                                label="Kelengkapan minimal 15 soal Quiz Unit"
+                                label="Kelengkapan minimal 15 soal Kuis Bagian"
                             />
                         </div>
 
@@ -107,7 +116,7 @@ export default function Quizzes({ units, selected_unit_id, unit_lessons, selecte
                             <div className="bg-accent-tint border-2 border-accent-border rounded-[16px] p-4 flex items-center gap-3">
                                 <Lock className="w-5 h-5 text-ink shrink-0" aria-hidden="true" />
                                 <p className="text-sm font-semibold text-ink">
-                                    Quiz sedang menunggu review Validator dan terkunci dari perubahan.
+                                    Kuis sedang menunggu tinjauan Validator dan terkunci dari perubahan.
                                 </p>
                             </div>
                         )}
@@ -125,6 +134,7 @@ export default function Quizzes({ units, selected_unit_id, unit_lessons, selecte
                                     <QuestionEditor
                                         unitLessons={unit_lessons}
                                         disabled={selected_quiz.is_locked}
+                                        errors={errors}
                                         onCancel={() => setShowAdd(false)}
                                         onSubmit={(payload) => {
                                             router.post(`/admin/quizzes/${selected_quiz.id}/questions`, payload, {
@@ -135,7 +145,7 @@ export default function Quizzes({ units, selected_unit_id, unit_lessons, selecte
                                 ) : (
                                     <TactileButton variant="brand" onClick={() => setShowAdd(true)}>
                                         <Plus className="w-4 h-4" aria-hidden="true" />
-                                        <span>Tambah Soal Quiz</span>
+                                        <span>Tambah Soal Kuis</span>
                                     </TactileButton>
                                 )}
                             </div>
@@ -143,8 +153,8 @@ export default function Quizzes({ units, selected_unit_id, unit_lessons, selecte
 
                         {selected_quiz.questions.length === 0 ? (
                             <EmptyState
-                                title="Belum ada soal di Quiz Unit ini"
-                                description="Mulai tambahkan soal terstruktur dan petakan masing-masing ke lesson sumber utama untuk rekomendasi remedial."
+                                title="Belum ada soal di Kuis Bagian ini"
+                                description="Mulai tambahkan soal terstruktur dan petakan masing-masing ke pelajaran sumber utama untuk rekomendasi remedial."
                             />
                         ) : (
                             <div className="space-y-3">
@@ -181,6 +191,7 @@ export default function Quizzes({ units, selected_unit_id, unit_lessons, selecte
                                                 initialQuestion={q}
                                                 unitLessons={unit_lessons}
                                                 disabled={selected_quiz.is_locked}
+                                                errors={errors}
                                                 onCancel={() => setEditingId(null)}
                                                 onSubmit={(payload) => {
                                                     router.put(`/admin/quiz-questions/${q.id}`, payload, {

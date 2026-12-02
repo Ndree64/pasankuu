@@ -48,7 +48,7 @@ test('recommendation service groups errors by primary_lesson_id, breaks ties by 
             $q = QuizQuestion::create([
                 'quiz_id' => $quiz->id,
                 'primary_lesson_id' => $lessons[$lessonOrder]->id,
-                'question_type' => QuestionType::McPasanToId,
+                'question_type' => QuestionType::MultipleChoice,
                 'question_text' => "Soal {$order}",
                 'question_data' => ['options' => [['id' => 'A', 'label' => 'A']]],
                 'points' => 10,

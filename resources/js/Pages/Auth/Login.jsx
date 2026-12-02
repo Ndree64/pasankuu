@@ -35,7 +35,7 @@ export default function Login() {
                             Mari Belajar Pasan!
                         </h1>
                         <p className="text-sm text-ink-soft max-w-xs">
-                            Masuk dengan email (Learner) atau username (Admin dan Validator).
+                            Masuk dengan email (Pelajar) atau username (Admin dan Validator).
                         </p>
                     </div>
 
@@ -45,7 +45,7 @@ export default function Login() {
                                 Masuk ke Akun Pasanku
                             </h2>
                             <p className="text-sm text-ink-soft mb-6">
-                                Gunakan email atau username beserta kata sandimu.
+                                Gunakan email atau username beserta password kamu.
                             </p>
 
                             <form onSubmit={handleSubmit} className="space-y-4">
@@ -73,13 +73,13 @@ export default function Login() {
 
                                 <div>
                                     <label htmlFor="password" className="block text-sm font-semibold text-ink mb-1.5">
-                                        Kata Sandi
+                                        Password
                                     </label>
                                     <input
                                         id="password"
                                         type="password"
                                         autoComplete="current-password"
-                                        placeholder="Masukkan kata sandi"
+                                        placeholder="Masukkan password"
                                         value={data.password}
                                         onChange={(e) => setData('password', e.target.value)}
                                         className="w-full h-12 px-3.5 rounded-[12px] border border-border-control bg-surface text-ink text-[15px]"
@@ -117,7 +117,7 @@ export default function Login() {
                             </form>
 
                             <p className="mt-5 text-sm text-center text-ink-soft">
-                                Belum punya akun Learner?{' '}
+                                Belum punya akun Pelajar?{' '}
                                 <Link href="/register" className="font-bold text-brand underline underline-offset-2">
                                     Daftar di sini
                                 </Link>

@@ -30,7 +30,7 @@ export default function Validators({ validators }) {
                         Manajemen Akun Validator
                     </h1>
                     <p className="text-sm text-ink-soft mt-1">
-                        Buat akun Validator menggunakan username agar penutur/ahli bahasa dapat langsung masuk tanpa perlu email khusus.
+                        Buat akun Validator menggunakan username agar penutur atau ahli bahasa dapat langsung masuk tanpa perlu email khusus.
                     </p>
                 </div>
 
@@ -105,7 +105,7 @@ export default function Validators({ validators }) {
                         </div>
                         <div>
                             <label htmlFor="val_pass" className="block text-sm font-semibold text-ink mb-1">
-                                Kata Sandi Awal
+                                Password Awal
                             </label>
                             <input
                                 id="val_pass"

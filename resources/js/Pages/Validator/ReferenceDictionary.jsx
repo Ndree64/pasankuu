@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
-import { Search } from 'lucide-react';
+import { Search, CheckCircle2, AlertTriangle } from 'lucide-react';
 import AppLayout from '../../Layouts/AppLayout';
 import StatusBadge from '../../Components/UI/StatusBadge';
+import TactileButton from '../../Components/UI/TactileButton';
 import EmptyState from '../../Components/UI/EmptyState';
 
 const STATUS_CHIPS = [
     { key: 'all', label: 'Semua Status' },
-    { key: 'pending_review', label: 'Menunggu Review' },
+    { key: 'pending_review', label: 'Menunggu Tinjauan' },
     { key: 'approved', label: 'Disetujui' },
     { key: 'changes_requested', label: 'Perlu Revisi' },
     { key: 'draft', label: 'Draf' },
@@ -26,6 +27,9 @@ export default function ReferenceDictionary({ vocabularies, filters }) {
         return () => clearTimeout(timer);
     }, [q]);
 
+    const decide = (action, id) =>
+        router.post(`/validator/kamus/${id}/${action}`, {}, { preserveScroll: true });
+
     return (
         <AppLayout>
             <Head title="Kamus Referensi Validator" />
@@ -36,7 +40,7 @@ export default function ReferenceDictionary({ vocabularies, filters }) {
                         Kamus Referensi Validator
                     </h1>
                     <p className="text-sm text-ink-soft mt-1">
-                        Menampilkan seluruh entri kosakata termasuk yang masih berstatus Draf dan Menunggu Review.
+                        Periksa entri kamus yang diajukan Admin. Entri yang disetujui langsung tampil di kamus Pelajar.
                     </p>
                 </div>
 
@@ -68,11 +72,10 @@ export default function ReferenceDictionary({ vocabularies, filters }) {
                                         { preserveState: true, replace: true }
                                     )
                                 }
-                                className={`min-h-11 px-4 rounded-[10px] text-sm font-bold border ${
-                                    filters.status === chip.key
-                                        ? 'bg-brand text-white border-brand-lip'
-                                        : 'bg-surface text-ink-soft border-border-control hover:bg-surface-soft'
-                                }`}
+                                className={`min-h-11 px-4 rounded-[10px] text-sm font-bold border ${filters.status === chip.key
+                                    ? 'bg-brand text-white border-brand-lip'
+                                    : 'bg-surface text-ink-soft border-border-control hover:bg-surface-soft'
+                                    }`}
                             >
                                 {chip.label}
                             </button>
@@ -82,13 +85,13 @@ export default function ReferenceDictionary({ vocabularies, filters }) {
 
                 {vocabularies.length === 0 ? (
                     <EmptyState
-                        title="Belum ada kosakata referensi"
-                        description="Kosakata akan muncul di sini setelah Admin menambahkannya pada materi lesson."
+                        title="Belum ada entri kamus"
+                        description="Entri akan muncul di sini setelah Admin menambahkan dan mengajukannya."
                     />
                 ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                         {vocabularies.map((v) => (
-                            <article key={v.id} className="bg-surface border border-border-subtle rounded-[16px] p-4 space-y-2">
+                            <article key={v.id} className="bg-surface border border-border-subtle rounded-[16px] p-4 space-y-3">
                                 <div className="flex items-start justify-between gap-2">
                                     <div>
                                         <h2 className="font-bold text-lg text-ink">{v.pasan_word}</h2>
@@ -96,11 +99,27 @@ export default function ReferenceDictionary({ vocabularies, filters }) {
                                     </div>
                                     <StatusBadge status={v.validation_status} />
                                 </div>
-                                <div className="flex flex-wrap gap-2 text-xs text-ink-soft">
-                                    {v.unit_title && <span>{v.unit_title}</span>}
-                                    {v.category && <span>Kategori: {v.category}</span>}
-                                </div>
                                 {v.source_note && <p className="text-xs text-ink-soft">{v.source_note}</p>}
+                                {v.validation_status === 'pending_review' && (
+                                    <div className="flex flex-wrap gap-2 justify-end">
+                                        <TactileButton
+                                            variant="neutral"
+                                            onClick={() => decide('request-changes', v.id)}
+                                            className="min-h-11 px-3 text-xs"
+                                        >
+                                            <AlertTriangle className="w-3.5 h-3.5 text-brand" aria-hidden="true" />
+                                            <span>Minta Revisi</span>
+                                        </TactileButton>
+                                        <TactileButton
+                                            variant="success"
+                                            onClick={() => decide('approve', v.id)}
+                                            className="min-h-11 px-3 text-xs"
+                                        >
+                                            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                            <span>Setujui</span>
+                                        </TactileButton>
+                                    </div>
+                                )}
                             </article>
                         ))}
                     </div>

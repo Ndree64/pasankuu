@@ -58,7 +58,7 @@ export default function MatchingPairs({
                         className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[10px] border border-border-control bg-surface font-semibold text-ink"
                     >
                         <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Reset Pasangan</span>
+                        <span>Atur Ulang Pasangan</span>
                     </button>
                 )}
             </div>

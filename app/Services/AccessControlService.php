@@ -86,21 +86,21 @@ class AccessControlService
     {
         $quiz = $unit->quiz;
         if (! $quiz || $quiz->status !== ContentStatus::Published) {
-            return ['allowed' => false, 'reason' => 'Quiz Unit belum diterbitkan.'];
+            return ['allowed' => false, 'reason' => 'Kuis Bagian belum diterbitkan.'];
         }
 
         if (! $this->isUnitUnlocked($profile, $unit)) {
-            return ['allowed' => false, 'reason' => 'Unit ini masih terkunci.'];
+            return ['allowed' => false, 'reason' => 'Bagian ini masih terkunci.'];
         }
 
         $lessons = $unit->lessons()->orderBy('order_number')->get();
         if ($lessons->count() < 5) {
-            return ['allowed' => false, 'reason' => 'Seluruh 5 lesson dalam unit harus tersedia.'];
+            return ['allowed' => false, 'reason' => 'Seluruh 5 pelajaran dalam bagian harus tersedia.'];
         }
 
         foreach ($lessons as $lesson) {
             if ($lesson->status !== ContentStatus::Published || ! $this->isLessonCompleted($profile, $lesson)) {
-                return ['allowed' => false, 'reason' => 'Selesaikan seluruh 5 lesson pada unit ini terlebih dahulu.'];
+                return ['allowed' => false, 'reason' => 'Selesaikan seluruh 5 pelajaran pada bagian ini terlebih dahulu.'];
             }
         }
 
@@ -108,7 +108,7 @@ class AccessControlService
         $hasPendingRemedial = $activeRemedials->contains(fn (RemedialAssignment $r) => $r->status !== RemedialStatus::Completed);
 
         if ($hasPendingRemedial) {
-            return ['allowed' => false, 'reason' => 'Selesaikan seluruh lesson remedial yang direkomendasikan sebelum mengulang Quiz Unit.'];
+            return ['allowed' => false, 'reason' => 'Selesaikan seluruh pelajaran remedial yang direkomendasikan sebelum mengulang Kuis Bagian.'];
         }
 
         return ['allowed' => true, 'reason' => null];

@@ -42,7 +42,7 @@ class LoginController extends Controller
             RateLimiter::hit($throttleKey, 60);
 
             throw ValidationException::withMessages([
-                'login' => 'Email/username atau kata sandi tidak sesuai.',
+                'login' => 'Email/username atau password tidak sesuai.',
             ]);
         }
 
@@ -55,7 +55,7 @@ class LoginController extends Controller
             $request->session()->regenerateToken();
 
             throw ValidationException::withMessages([
-                'login' => 'Email/username atau kata sandi tidak sesuai, atau akun sedang dinonaktifkan.',
+                'login' => 'Email/username atau password tidak sesuai, atau akun sedang dinonaktifkan.',
             ]);
         }
 

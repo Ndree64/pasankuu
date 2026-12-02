@@ -31,7 +31,7 @@ Roadmap pengembangan aplikasi **PASANKU** menggunakan pendekatan **Incremental D
 - [x] Bangun `Admin/Dashboard.jsx` (`/admin`): pipeline 4 status konten, aksi cepat, tindakan prioritas, dan ringkasan progres Learner.
 - [x] Bangun `Admin/Units.jsx` (`/admin/units`): daftar 5 unit, 25 lesson, tambah lesson draf, tombol ajukan validasi, dan tombol terbitkan (khusus `approved`).
 - [x] Bangun `Admin/LessonBuilder.jsx` (`/admin/lessons/{lesson}`):
-  - Tab `Edit Materi & Soal` (identitas lesson, materi, kosakata, contoh kalimat, serta form 4 jenis soal: `mc_pasan_to_id`, `mc_id_to_pasan`, `matching`, `fill_blank` + kunci jawaban).
+  - Tab `Edit Materi & Soal` (identitas lesson, materi, kosakata, contoh kalimat, serta form 4 jenis soal: `multiple_choice`, `word_order`, `matching`, `fill_blank` + kunci jawaban).
   - Tab `Urutan Aktivitas` (tambah `material`/`exercise` dan tombol `Naik`/`Turun` lewat `PATCH /reorder`).
   - Penguncian form ketika status `pending_review`.
 - [x] Implementasi `ContentValidationService::bumpVersionIfPublished()` agar edit konten terbit menaikkan `content_version` dan kembali ke `draft`.
@@ -56,9 +56,10 @@ Roadmap pengembangan aplikasi **PASANKU** menggunakan pendekatan **Incremental D
 
 ## Tahap 5: Modul Pembelajaran Lesson & 4 Komponen Soal Interaktif (Learner)
 - [x] Implementasi `AccessControlService` (cek `unit_unlocks`, urutan lesson berurutan, dan validasi `content_version`).
-- [x] Implementasi `ScoringService` untuk 4 jenis soal (`mc_pasan_to_id`, `mc_id_to_pasan`, `matching` dengan penilaian parsial, dan `fill_blank`) serta Unit Tests-nya.
+- [x] Implementasi `ScoringService` untuk 4 jenis soal (`multiple_choice`, `word_order`, `matching` dengan penilaian parsial, dan `fill_blank`) serta Unit Tests-nya.
 - [x] Bangun komponen soal React di `resources/js/Components/Questions/`:
-  - `MultipleChoice.jsx` (digunakan untuk `mc_pasan_to_id` dan `mc_id_to_pasan`).
+  - `MultipleChoice.jsx` (digunakan untuk `multiple_choice`).
+  - `WordOrder.jsx` (menyusun balok kata untuk `word_order`).
   - `MatchingPairs.jsx` (tap kiri ke kanan dengan penomoran pasangan di state React).
   - `FillBlank.jsx` (melengkapi kalimat/ungkapan rumpang).
 - [x] Bangun `Learner/LearningPath.jsx` (`/learner`): jalur zig-zag 5 unit, banner unit Crimson, 5 status node, dan rail kanan desktop.
@@ -90,7 +91,7 @@ Roadmap pengembangan aplikasi **PASANKU** menggunakan pendekatan **Incremental D
 ## Tahap 8: Gamifikasi (XP, Level, Badge) & Fitur Pendukung Learner
 - [x] Implementasi `GamificationService`: pemberian `+10 XP` (lesson reguler), `+5 XP` (remedial lesson), `+25 XP` (quiz unit) dengan pencegahan duplikasi (`UNIQUE(user_id, activity_type, reference_id)`).
 - [x] Implementasi perhitungan Level berbasis akumulasi XP dan pemicu pemberian `user_badges`.
-- [x] Bangun `Learner/Dictionary.jsx` (`/learner/kamus`): pencarian real-time (debounced Inertia visit) dan filter chip unit (`Semua`, `Unit 1`, `Unit 2`, `Unit 3`, `Unit 4-5`).
+- [x] Bangun `Learner/Dictionary.jsx` (`/learner/kamus`): pencarian real-time (debounced Inertia visit) dan filter chip huruf awal (abjad). Kamus kini diinput mandiri via `Admin/Dictionary.jsx` (`/admin/kamus`) dan divalidasi lewat `/validator/kamus`.
 - [x] Bangun `Learner/Leaderboard.jsx` (`/learner/papan-skor`): podium 3 teratas dan daftar peringkat dengan sorotan `--color-surface-highlight`.
 - [x] Bangun `Learner/Profile.jsx` (`/learner/profil`): kartu Level & progres XP, daftar Lencana, riwayat Quiz Unit, riwayat transaksi XP, dan tombol Keluar.
 

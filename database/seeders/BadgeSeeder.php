@@ -18,14 +18,14 @@ class BadgeSeeder extends Seeder
             ],
             [
                 'code' => 'first_unit',
-                'name' => 'Penakluk Unit Pertama',
-                'description' => 'Lulus Quiz Unit 1 dengan skor minimal 75.',
+                'name' => 'Penakluk Bagian Pertama',
+                'description' => 'Lulus Kuis Bagian 1 dengan skor minimal 75.',
                 'icon' => 'trophy',
             ],
             [
                 'code' => 'comeback_learner',
                 'name' => 'Pantang Menyerah',
-                'description' => 'Menyelesaikan lesson remedial pertama setelah evaluasi quiz.',
+                'description' => 'Menyelesaikan lesson remedial pertama setelah evaluasi kuis.',
                 'icon' => 'flame',
             ],
             [
@@ -37,7 +37,7 @@ class BadgeSeeder extends Seeder
             [
                 'code' => 'curriculum_master',
                 'name' => 'Penjelajah Bahasa Pasan',
-                'description' => 'Menyelesaikan seluruh 5 Quiz Unit pada kurikulum Pasanku.',
+                'description' => 'Menyelesaikan seluruh 5 Kuis Bagian pada kurikulum Pasanku.',
                 'icon' => 'crown',
             ],
         ];

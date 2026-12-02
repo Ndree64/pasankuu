@@ -4,15 +4,7 @@ import { Search, CheckCircle2 } from 'lucide-react';
 import AppLayout from '../../Layouts/AppLayout';
 import EmptyState from '../../Components/UI/EmptyState';
 
-const UNIT_CHIPS = [
-    { key: 'all', label: 'Semua' },
-    { key: '1', label: 'Unit 1' },
-    { key: '2', label: 'Unit 2' },
-    { key: '3', label: 'Unit 3' },
-    { key: '4-5', label: 'Unit 4-5' },
-];
-
-export default function Dictionary({ vocabularies, filters }) {
+export default function Dictionary({ vocabularies, letters, filters }) {
     const [q, setQ] = useState(filters.q || '');
 
     useEffect(() => {
@@ -20,7 +12,7 @@ export default function Dictionary({ vocabularies, filters }) {
             if (q !== (filters.q || '')) {
                 router.get(
                     '/learner/kamus',
-                    { q, unit: filters.unit },
+                    { q, letter: filters.letter },
                     { preserveState: true, replace: true }
                 );
             }
@@ -28,6 +20,8 @@ export default function Dictionary({ vocabularies, filters }) {
 
         return () => clearTimeout(timer);
     }, [q]);
+
+    const chips = [{ key: '', label: 'Semua' }, ...letters.map((l) => ({ key: l, label: l }))];
 
     return (
         <AppLayout>
@@ -39,7 +33,7 @@ export default function Dictionary({ vocabularies, filters }) {
                         Kamus Bahasa Pasan
                     </h1>
                     <p className="text-sm text-ink-soft mt-1">
-                        Cari kosakata Bahasa Pasan yang sudah divalidasi oleh penutur.
+                        Cari kosakata Bahasa Pasan yang sudah divalidasi oleh penutur, diurutkan sesuai abjad.
                     </p>
                 </div>
 
@@ -59,20 +53,20 @@ export default function Dictionary({ vocabularies, filters }) {
                         />
                     </div>
 
-                    <div className="flex flex-wrap gap-2">
-                        {UNIT_CHIPS.map((chip) => (
+                    <div className="flex flex-wrap gap-2" role="group" aria-label="Filter huruf awal">
+                        {chips.map((chip) => (
                             <button
-                                key={chip.key}
+                                key={chip.key || 'semua'}
                                 type="button"
                                 onClick={() =>
                                     router.get(
                                         '/learner/kamus',
-                                        { q, unit: chip.key },
+                                        { q, letter: chip.key },
                                         { preserveState: true, replace: true }
                                     )
                                 }
-                                className={`min-h-11 px-4 rounded-[10px] text-sm font-bold border ${
-                                    filters.unit === chip.key
+                                className={`min-h-11 min-w-11 px-4 rounded-[10px] text-sm font-bold border ${
+                                    (filters.letter || '') === chip.key
                                         ? 'bg-brand text-white border-brand-lip'
                                         : 'bg-surface text-ink-soft border-border-control hover:bg-surface-soft'
                                 }`}
@@ -86,7 +80,7 @@ export default function Dictionary({ vocabularies, filters }) {
                 {vocabularies.length === 0 ? (
                     <EmptyState
                         title="Belum ada kosakata ditemukan"
-                        description="Kosakata akan muncul di sini setelah materi Bahasa Pasan selesai disusun dan disetujui Validator."
+                        description="Kosakata akan muncul di sini setelah ditambahkan Admin dan disetujui Validator."
                     />
                 ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -101,10 +95,6 @@ export default function Dictionary({ vocabularies, filters }) {
                                         <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                                         <span>Tervalidasi</span>
                                     </span>
-                                </div>
-                                <div className="flex flex-wrap gap-2 text-xs text-ink-soft">
-                                    {v.unit_order && <span>Unit {v.unit_order}</span>}
-                                    {v.category && <span>Kategori: {v.category}</span>}
                                 </div>
                                 {v.source_note && <p className="text-xs text-ink-soft">{v.source_note}</p>}
                             </article>

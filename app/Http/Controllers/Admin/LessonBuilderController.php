@@ -4,8 +4,8 @@ namespace App\Http\Controllers\Admin;
 
 use App\Enums\ActivityType;
 use App\Enums\ContentStatus;
-use App\Enums\QuestionType;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\SaveQuestionRequest;
 use App\Models\Lesson;
 use App\Models\LessonActivity;
 use App\Models\LessonQuestion;
@@ -15,7 +15,9 @@ use App\Services\ContentValidationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -113,7 +115,7 @@ class LessonBuilderController extends Controller
 
         $lesson->update($validated);
 
-        return back()->with('success', 'Identitas lesson berhasil diperbarui.');
+        return back()->with('success', 'Identitas pelajaran berhasil diperbarui.');
     }
 
     public function storeActivity(Request $request, Lesson $lesson): RedirectResponse
@@ -187,6 +189,12 @@ class LessonBuilderController extends Controller
 
     public function updateMaterial(Request $request, LessonActivity $activity): RedirectResponse
     {
+        if ($activity->activity_type !== ActivityType::Material) {
+            throw ValidationException::withMessages([
+                'activity' => 'Konten materi hanya dapat disimpan pada aktivitas bertipe Materi.',
+            ]);
+        }
+
         $lesson = $activity->lesson;
         $this->validationService->prepareForEdit($lesson);
 
@@ -207,11 +215,15 @@ class LessonBuilderController extends Controller
         ]);
 
         DB::transaction(function () use ($activity, $lesson, $validated) {
+            $activityUpdates = [];
             if (! empty($validated['title'])) {
-                $activity->update([
-                    'title' => $validated['title'],
-                    'instruction' => $validated['instruction'] ?? $activity->instruction,
-                ]);
+                $activityUpdates['title'] = $validated['title'];
+            }
+            if (array_key_exists('instruction', $validated)) {
+                $activityUpdates['instruction'] = $validated['instruction'] ?: null;
+            }
+            if ($activityUpdates !== []) {
+                $activity->update($activityUpdates);
             }
 
             $material = $activity->material()->updateOrCreate(
@@ -223,22 +235,26 @@ class LessonBuilderController extends Controller
                 ]
             );
 
+            $existingPivotIds = $material->vocabularies()->pluck('material_vocabularies.id', 'vocabularies.id');
             $syncVocabs = [];
             foreach ($validated['vocabularies'] ?? [] as $index => $vocabData) {
                 $vocab = Vocabulary::firstOrCreate(
                     [
+                        'first_lesson_id' => $lesson->id,
                         'pasan_word' => trim($vocabData['pasan_word']),
                         'indonesian_meaning' => trim($vocabData['indonesian_meaning']),
                     ],
                     [
                         'unit_id' => $lesson->unit_id,
-                        'first_lesson_id' => $lesson->id,
                         'category' => $vocabData['category'] ?? null,
                         'source_note' => $vocabData['source_note'] ?? null,
                         'validation_status' => ContentStatus::Draft,
                     ]
                 );
-                $syncVocabs[$vocab->id] = ['order_number' => $index + 1];
+                $syncVocabs[$vocab->id] = [
+                    'id' => $existingPivotIds[$vocab->id] ?? Str::uuid()->toString(),
+                    'order_number' => $index + 1,
+                ];
             }
             $material->vocabularies()->sync($syncVocabs);
 
@@ -255,12 +271,18 @@ class LessonBuilderController extends Controller
         return back()->with('success', 'Materi, kosakata, dan contoh kalimat berhasil disimpan.');
     }
 
-    public function storeQuestion(Request $request, LessonActivity $activity): RedirectResponse
+    public function storeQuestion(SaveQuestionRequest $request, LessonActivity $activity): RedirectResponse
     {
+        if ($activity->activity_type !== ActivityType::Exercise) {
+            throw ValidationException::withMessages([
+                'activity' => 'Soal latihan hanya dapat ditambahkan pada aktivitas bertipe Latihan.',
+            ]);
+        }
+
         $lesson = $activity->lesson;
         $this->validationService->prepareForEdit($lesson);
 
-        $validated = $this->validateQuestion($request);
+        $validated = $request->validated();
 
         DB::transaction(function () use ($activity, $validated) {
             $nextOrder = (int) $activity->questions()->max('order_number') + 1;
@@ -281,12 +303,12 @@ class LessonBuilderController extends Controller
         return back()->with('success', 'Soal latihan berhasil ditambahkan.');
     }
 
-    public function updateQuestion(Request $request, LessonQuestion $question): RedirectResponse
+    public function updateQuestion(SaveQuestionRequest $request, LessonQuestion $question): RedirectResponse
     {
         $lesson = $question->activity->lesson;
         $this->validationService->prepareForEdit($lesson);
 
-        $validated = $this->validateQuestion($request);
+        $validated = $request->validated();
 
         DB::transaction(function () use ($question, $validated) {
             $question->update([
@@ -308,10 +330,17 @@ class LessonBuilderController extends Controller
 
     public function destroyQuestion(LessonQuestion $question): RedirectResponse
     {
-        $lesson = $question->activity->lesson;
+        $activity = $question->activity;
+        $lesson = $activity->lesson;
         $this->validationService->prepareForEdit($lesson);
 
-        $question->delete();
+        DB::transaction(function () use ($question, $activity) {
+            $question->delete();
+            $remaining = $activity->questions()->orderBy('order_number')->get();
+            foreach ($remaining as $index => $item) {
+                $item->update(['order_number' => $index + 1]);
+            }
+        });
 
         return back()->with('success', 'Soal latihan berhasil dihapus.');
     }
@@ -320,32 +349,20 @@ class LessonBuilderController extends Controller
     {
         $this->validationService->submitForReview($lesson, $request->user()->profile);
 
-        return back()->with('success', 'Lesson berhasil diajukan ke antrean review Validator.');
+        return back()->with('success', 'Pelajaran berhasil diajukan ke antrean tinjauan Validator.');
     }
 
     public function cancelReview(Lesson $lesson): RedirectResponse
     {
         $this->validationService->cancelReview($lesson);
 
-        return back()->with('success', 'Pengajuan review dibatalkan. Lesson kembali ke status Draf.');
+        return back()->with('success', 'Pengajuan tinjauan dibatalkan. Pelajaran kembali ke status Draf.');
     }
 
     public function publish(Lesson $lesson): RedirectResponse
     {
         $this->validationService->publish($lesson);
 
-        return back()->with('success', 'Lesson berhasil diterbitkan ke Learner.');
-    }
-
-    private function validateQuestion(Request $request): array
-    {
-        return $request->validate([
-            'question_type' => ['required', Rule::enum(QuestionType::class)],
-            'question_text' => ['required', 'string'],
-            'question_data' => ['required', 'array'],
-            'answer_key' => ['required', 'array'],
-            'explanation' => ['nullable', 'string'],
-            'points' => ['required', 'numeric', 'min:1', 'max:100'],
-        ]);
+        return back()->with('success', 'Pelajaran berhasil diterbitkan ke Pelajar.');
     }
 }

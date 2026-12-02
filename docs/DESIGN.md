@@ -202,8 +202,8 @@ Komponen React `<WovenDivider />` menampilkan tiga belah ketupat kecil berputar 
 - Header: tombol tutup (`X`), `<ProgressBar />` hijau/amber, dan indikator langkah atau nomor soal.
 - Materi singkat: konten ringkas, kotak catatan, kartu kosakata, contoh kalimat, tombol `Sebelumnya` dan `Tandai Selesai & Lanjut`.
 - Latihan interaktif & Quiz (berbasis komponen **React** dengan pengiriman jawaban via `router.post` / `useForm` Inertia) mendukung **4 bentuk soal**:
-  1. Pilihan ganda Pasan ke Indonesia.
-  2. Pilihan ganda Indonesia ke Pasan.
+  1. Pilihan ganda (mencakup terjemahan Bahasa Pasan ↔ Bahasa Indonesia).
+  2. Susun kata (ketuk balok kata berurutan untuk menyusun ungkapan atau kalimat).
   3. Mencocokkan pasangan (tap kiri ke kanan dengan nomor pasangan dikelola melalui `useState` React dan penilaian parsial di server).
   4. Melengkapi ungkapan atau kalimat rumpang.
 - Hasil Lesson & Quiz: skor akhir `/ 100`, badge `Lulus` atau `Belum Lulus` (ambang 75), badge XP jika baru pertama kali lulus, pembahasan per soal, serta rekomendasi remedial pada Quiz yang gagal.
@@ -219,31 +219,31 @@ Komponen React `<WovenDivider />` menampilkan tiga belah ketupat kecil berputar 
 
 Badge XP memakai latar `--color-accent` dengan teks `--color-ink`.
 
-### 6.4 Kamus, Papan Skor, dan Profil
+### 6.4 Kamus, Profil, dan Papan Skor
 
-- **Kamus:** kolom pencarian *real-time* (React debounce + `router.get` Inertia dengan `preserveState: true, replace: true`), chip filter unit (`Semua`, `Unit 1`, `Unit 2`, `Unit 3`, `Unit 4-5`), kartu kosakata dua kolom di desktop beserta arti, kategori, contoh kalimat, dan catatan validasi.
-- **Papan Skor:** podium 3 teratas dan daftar peringkat lengkap dengan sorotan `--color-surface-highlight` pada baris pengguna aktif.
-- **Profil:** identitas, level progres XP, lencana pencapaian (`Badge`), riwayat Quiz Unit, riwayat transaksi XP, dan tombol `Keluar`.
+- **Kamus:** kolom pencarian *real-time* (React debounce + `router.get` Inertia dengan `preserveState: true, replace: true`), chip filter huruf awal abjad (`Semua`, `A`–`Z`), dan daftar entri kamus mandiri terbitan yang diurutkan sesuai abjad (`kata Pasan` dan `arti Bahasa Indonesia`).
+- **Profil & Papan Skor (2 Kolom):** kolom utama memuat identitas, tingkat & progres XP, lencana pencapaian (`Badge`), riwayat Kuis Unit, riwayat transaksi XP, dan tombol `Keluar`; sedangkan kolom kanan (`rightRail`) menampilkan **Papan Skor (maksimal 5 teratas)** beserta baris ringkas peringkat pengguna aktif jika di luar 5 besar.
 
 ### 6.5 Panel Validator (React + Inertia)
 
-- **Antrean Review:** kartu ringkasan status (`Menunggu Review`, `Disetujui`, `Perlu Revisi`, `Total`) dan filter tab daftar pengajuan.
+- **Antrean Tinjauan:** kartu ringkasan status (`Menunggu`, `Disetujui`, `Perlu Revisi`, `Total`) dan filter tab daftar pengajuan.
 - **Detail Pemeriksaan:** info pembatasan peran (Validator tidak dapat menerbitkan konten langsung), tautan ke Mode Pratinjau, tab `Materi & Kosakata` dan `Soal & Kunci Jawaban`, kolom `Catatan Validasi`, serta tombol `Setujui Konten` dan `Minta Revisi`.
-- **Riwayat & Kamus Referensi:** riwayat keputusan validasi dan daftar seluruh kosakata termasuk yang berstatus `Menunggu Review`.
+- **Riwayat & Kamus Referensi:** riwayat keputusan validasi dan daftar seluruh kosakata termasuk yang berstatus `Menunggu Tinjauan`.
 
 ### 6.6 Panel Admin (React + Inertia)
 
-- **Dashboard Ringkasan:** pipeline status konten 4 kolom (`Draf`, `Menunggu Review`, `Perlu Revisi`, `Terbit` + `Siap Terbit`), aksi cepat, daftar tindakan prioritas, dan ringkasan progres Learner.
-- **Manajemen Unit & Lesson:** daftar 5 unit dan seluruh lesson, form tambah lesson draf, tombol ajukan validasi, serta tombol `Terbitkan` khusus untuk status `Disetujui Validator`.
-- **Builder Lesson:** tab `Edit Materi & Soal` (identitas lesson dan materi) dan tab `Urutan Aktivitas` (tombol `Naik`/`Turun` via aksi Inertia dan form tambah materi/latihan). Pengubahan konten terbit menaikkan `content_version` otomatis ke `draft`.
-- **Manajemen Quiz Unit:** pemilih unit, validasi rentang `15–20 soal`, pemetaan wajib tiap soal ke satu `primary_lesson_id`, kunci jawaban, pengajuan validasi, dan penerbitan.
-- **Manajemen Akun Validator:** daftar status aktif/nonaktif Validator dan form tambah akun Validator baru.
+- **Dashboard Ringkasan:** pipeline status konten 4 kolom (`Draf`, `Menunggu Tinjauan`, `Perlu Revisi`, `Terbit` + `Siap Terbit`), aksi cepat terpadu ke `Kurikulum` & `Validator`, daftar tindakan prioritas, dan ringkasan progres Pelajar.
+- **Kurikulum & Unit:** tampilan dropdown/akordeon per unit dengan informasi jumlah pelajaran terbit & jumlah soal kuis, tombol `Tambah Unit`, `Hapus Unit`, `Tambah Pelajaran Draf`, `Hapus` pelajaran, ajukan validasi, tombol `Terbitkan` khusus status `Disetujui`, dan akses langsung `Kelola Kuis Unit`.
+- **Kelola Pelajaran (Builder):** satu alur tunggal (Identitas Pelajaran → Daftar Aktivitas Materi & Soal dengan tombol `Naik`/`Turun` dan `Hapus` langsung di header kartu → Form `Tambah Aktivitas Baru`). Pengubahan konten terbit menaikkan `content_version` otomatis ke `draft`.
+- **Manajemen Kuis Unit:** pemilih unit, tautan kembali ke Kurikulum, validasi rentang `15–20 soal`, pemetaan wajib tiap soal ke satu `primary_lesson_id`, kunci jawaban, pengajuan validasi, dan penerbitan.
+- **Kelola Kamus:** daftar entri kamus mandiri urut abjad (`first_lesson_id = NULL`), form tambah/ubah/hapus entri, pencarian, serta pengajuan/pembatalan validasi ke Validator.
+- **Manajemen Akun Validator:** daftar status aktif/nonaktif Validator dan form tambah akun Validator baru (`username` wajib, `email` opsional).
 
 ### 6.7 Mode Pratinjau Learning Path (`/preview`)
 
 - Khusus peran `admin` dan `validator`.
 - Banner sticky `--color-accent-tint` bertuliskan `Mode Pratinjau: progres tidak disimpan`, pemilih filter `Semua Status` vs `Hanya Terbit`, dan tombol `Keluar Pratinjau`.
-- Seluruh 5 unit, lesson, dan Quiz Unit dapat dibuka dan diuji secara *stateless* (dikelola di memori React & endpoint penilaian pratinjau tanpa mengubah progres atau XP Learner).
+- Seluruh unit, pelajaran, dan Kuis Unit dapat dibuka dan diuji secara *stateless* (dikelola di memori React & endpoint penilaian pratinjau tanpa mengubah progres atau XP Pelajar).
 
 ### 6.8 Status Antarmuka
 
@@ -267,19 +267,19 @@ Badge XP memakai latar `--color-accent` dengan teks `--color-ink`.
 
 | Rentang | Lebar | Navigasi | Tata Letak Konten |
 | --- | --- | --- | --- |
-| Mobile | $< 768\text{px}$ | Top bar `56px` + Bottom nav 4 tab `68px` | Satu kolom, padding horizontal `16px`, padding bawah `96px` (`pb-24`) |
-| Tablet | $768\text{--}1023\text{px}$ | Sidebar kiri `224px` (`md:w-56`) | Satu kolom terpusat, padding `28px` |
-| Desktop | $\ge 1024\text{px}$ | Sidebar kiri `248px` (`lg:w-[248px]`) | Konten maks `896px` + rail kanan `360px` pada `xl` (Learner home) |
+| Mobile | $< 768\text{px}$ | Top bar `56px` + Bottom nav (`grid-cols-3` Pelajar / `grid-cols-4` Admin & Validator) `68px` | Satu kolom, padding horizontal `16px`, padding bawah `96px` (`pb-24`) |
+| Tablet | $768\text{--}1023\text{px}$ | Sidebar kiri `224px` (`md:w-56`) | Konten terpusat, padding `28px` |
+| Desktop | $\ge 1024\text{px}$ | Sidebar kiri `248px` (`lg:w-[248px]`) | Saat ada `rightRail`: maks `896px` + rail kanan `360px` pada `xl`; tanpa `rightRail`: terpusat `max-w-[1120px] mx-auto` |
 
-Sesi belajar Lesson dan Quiz menyembunyikan navigasi global di semua rentang lebar.
+Sesi belajar Pelajaran dan Kuis menyembunyikan navigasi global di semua rentang lebar.
 
-### 7.2 Tab Navigasi Mobile (4 Tab)
+### 7.2 Tab Navigasi Mobile
 
 | Peran | Tab Bawah Mobile | Aksi Top Bar Mobile |
 | --- | --- | --- |
-| Learner | `Belajar`, `Kamus`, `Papan Skor`, `Profil` | Badge total XP |
+| Pelajar | `Belajar`, `Kamus`, `Profil` | Badge total XP |
 | Validator | `Antrean`, `Riwayat`, `Kamus`, `Pratinjau` | Tombol `Keluar` |
-| Admin | `Ringkasan`, `Kurikulum`, `Quiz Unit`, `Validator` | Tombol `Pratinjau` dan `Keluar` |
+| Admin | `Ringkasan`, `Kurikulum`, `Kamus`, `Validator` | Tombol `Pratinjau` dan `Keluar` |
 
 ---
 
@@ -288,10 +288,10 @@ Sesi belajar Lesson dan Quiz menyembunyikan navigasi global di semua rentang leb
 | Kelompok | Rute Laravel | Halaman React (`resources/js/Pages/...`) | Kode Board Acuan (Mobile / Desktop) |
 | --- | --- | --- | --- |
 | Publik & Auth | `/`, `/login`, `/register` | `Welcome.jsx`, `Auth/Login.jsx`, `Auth/Register.jsx` | `01`, `02` / `D01` |
-| Learner Path & Belajar | `/learner`, `/learner/lessons/{lesson}` | `Learner/LearningPath.jsx`, `Learner/LessonPlayer.jsx` | `03`, `04`, `05`, `06` / `D02`, `D03`, `D04` |
-| Learner Evaluasi & Fitur | `/learner/quizzes/{unit}`, `/learner/kamus`, `/learner/papan-skor`, `/learner/profil` | `Learner/QuizPlayer.jsx`, `Learner/Dictionary.jsx`, `Learner/Leaderboard.jsx`, `Learner/Profile.jsx` | `07`, `08`, `09`, `10` / `D05`, `D06` |
+| Pelajar Path & Belajar | `/learner`, `/learner/lessons/{lesson}` | `Learner/LearningPath.jsx`, `Learner/LessonPlayer.jsx` | `03`, `04`, `05`, `06` / `D02`, `D03`, `D04` |
+| Pelajar Evaluasi & Fitur | `/learner/quizzes/{unit}`, `/learner/kamus`, `/learner/profil` (`/learner/papan-skor` -> redirect) | `Learner/QuizPlayer.jsx`, `Learner/Dictionary.jsx`, `Learner/Profile.jsx` | `07`, `08`, `09`, `10` / `D05`, `D06` |
 | Panel Validator | `/validator`, `/validator/reviews/{type}/{id}`, `/validator/riwayat`, `/validator/kamus` | `Validator/ReviewQueue.jsx`, `Validator/ReviewDetail.jsx`, `Validator/ReviewHistory.jsx`, `Validator/ReferenceDictionary.jsx` | `MV01`, `MV02`, `MV02B`, `MV04` / `V01`, `V02` |
-| Panel Admin | `/admin`, `/admin/units`, `/admin/lessons/{lesson}`, `/admin/quizzes`, `/admin/validators` | `Admin/Dashboard.jsx`, `Admin/Units.jsx`, `Admin/LessonBuilder.jsx`, `Admin/Quizzes.jsx`, `Admin/Validators.jsx` | `MA01`, `MA02`, `MA03`, `MA03B`, `MA04`, `MA05` / `A01`–`A05` |
+| Panel Admin | `/admin`, `/admin/units`, `/admin/lessons/{lesson}`, `/admin/quizzes`, `/admin/kamus`, `/admin/validators` | `Admin/Dashboard.jsx`, `Admin/Units.jsx`, `Admin/LessonBuilder.jsx`, `Admin/Quizzes.jsx`, `Admin/Dictionary.jsx`, `Admin/Validators.jsx` | `MA01`, `MA02`, `MA03`, `MA03B`, `MA04`, `MA05` / `A01`–`A05` |
 | Mode Pratinjau | `/preview`, `/preview/lessons/{lesson}`, `/preview/quizzes/{unit}` | `Preview/PreviewPath.jsx`, `Preview/PreviewLesson.jsx`, `Preview/PreviewQuiz.jsx` | `MV03` / `MA06`, `V03` / `A06` |
 
 ---

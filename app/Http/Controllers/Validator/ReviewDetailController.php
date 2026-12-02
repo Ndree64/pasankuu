@@ -138,7 +138,7 @@ class ReviewDetailController extends Controller
 
         return redirect()
             ->route('validator.queue')
-            ->with('success', 'Konten disetujui. Admin kini dapat menerbitkannya ke Learner.');
+            ->with('success', 'Konten disetujui. Admin kini dapat menerbitkannya ke Pelajar.');
     }
 
     public function requestChanges(Request $request, ContentReview $review): RedirectResponse

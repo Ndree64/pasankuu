@@ -5,6 +5,7 @@ import FocusLayout from '../../Layouts/FocusLayout';
 import TactileButton from '../../Components/UI/TactileButton';
 import StatusBadge from '../../Components/UI/StatusBadge';
 import MultipleChoice from '../../Components/Questions/MultipleChoice';
+import WordOrder from '../../Components/Questions/WordOrder';
 import MatchingPairs from '../../Components/Questions/MatchingPairs';
 import FillBlank from '../../Components/Questions/FillBlank';
 import EmptyState from '../../Components/UI/EmptyState';
@@ -29,6 +30,7 @@ export default function PreviewLesson({ lesson, activities }) {
             onChange: (val) => setResponses({ ...responses, [q.id]: val }),
         };
 
+        if (q.question_type === 'word_order') return <WordOrder key={q.id} {...props} />;
         if (q.question_type === 'matching') return <MatchingPairs key={q.id} {...props} />;
         if (q.question_type === 'fill_blank') return <FillBlank key={q.id} {...props} />;
         return <MultipleChoice key={q.id} {...props} />;
@@ -47,8 +49,8 @@ export default function PreviewLesson({ lesson, activities }) {
 
             {totalSteps === 0 ? (
                 <EmptyState
-                    title="Belum ada aktivitas di lesson ini"
-                    description="Tambahkan materi atau latihan di Builder Lesson Admin terlebih dahulu."
+                    title="Belum ada aktivitas di pelajaran ini"
+                    description="Tambahkan materi atau latihan di Editor Pelajaran Admin terlebih dahulu."
                     actionLabel="Kembali ke Pratinjau"
                     actionHref="/preview"
                 />

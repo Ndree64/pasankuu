@@ -22,7 +22,7 @@ export default function ReviewHistory({ history }) {
                 {history.length === 0 ? (
                     <EmptyState
                         title="Belum ada riwayat validasi"
-                        description="Keputusan pemeriksaan lesson maupun quiz akan tercatat otomatis di halaman ini."
+                        description="Keputusan pemeriksaan pelajaran maupun kuis akan tercatat otomatis di halaman ini."
                     />
                 ) : (
                     <div className="space-y-3">
@@ -36,7 +36,7 @@ export default function ReviewHistory({ history }) {
                                     <span className="text-xs text-ink-soft">{item.reviewed_at}</span>
                                 </div>
                                 <p className="text-xs text-ink-soft">
-                                    {item.unit_title} | {item.type === 'lesson' ? 'Lesson' : 'Quiz Unit'} v{item.content_version} | Oleh {item.reviewer_name || 'Validator'}
+                                    {item.unit_title} | {item.type === 'lesson' ? 'Pelajaran' : 'Kuis Bagian'} v{item.content_version} | Oleh {item.reviewer_name || 'Validator'}
                                 </p>
                                 {item.review_note && (
                                     <p className="text-sm text-ink bg-surface-soft border border-border-subtle p-3 rounded-[10px]">

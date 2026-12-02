@@ -5,6 +5,7 @@ import FocusLayout from '../../Layouts/FocusLayout';
 import TactileButton from '../../Components/UI/TactileButton';
 import StatusBadge from '../../Components/UI/StatusBadge';
 import MultipleChoice from '../../Components/Questions/MultipleChoice';
+import WordOrder from '../../Components/Questions/WordOrder';
 import MatchingPairs from '../../Components/Questions/MatchingPairs';
 import FillBlank from '../../Components/Questions/FillBlank';
 import EmptyState from '../../Components/UI/EmptyState';
@@ -23,6 +24,7 @@ export default function PreviewQuiz({ unit, quiz, questions }) {
             onChange: (val) => setResponses({ ...responses, [q.id]: val }),
         };
 
+        if (q.question_type === 'word_order') return <WordOrder {...props} />;
         if (q.question_type === 'matching') return <MatchingPairs {...props} />;
         if (q.question_type === 'fill_blank') return <FillBlank {...props} />;
         return <MultipleChoice {...props} />;
@@ -41,8 +43,8 @@ export default function PreviewQuiz({ unit, quiz, questions }) {
 
             {questions.length === 0 ? (
                 <EmptyState
-                    title="Belum ada soal pada Quiz Unit ini"
-                    description="Tambahkan 15 sampai 20 soal pada Manajemen Quiz Unit Admin."
+                    title="Belum ada soal pada Kuis Bagian ini"
+                    description="Tambahkan 15 sampai 20 soal pada Manajemen Kuis Bagian Admin."
                     actionLabel="Kembali ke Pratinjau"
                     actionHref="/preview"
                 />
@@ -53,8 +55,8 @@ export default function PreviewQuiz({ unit, quiz, questions }) {
                             status={previewResult.passed ? 'passed' : 'failed'}
                             labelOverride={
                                 previewResult.passed
-                                    ? 'Simulasi Lulus Quiz Unit (Tidak Disimpan)'
-                                    : 'Simulasi Belum Lulus Quiz Unit'
+                                    ? 'Simulasi Lulus Kuis Bagian (Tidak Disimpan)'
+                                    : 'Simulasi Belum Lulus Kuis Bagian'
                             }
                         />
                         <h1 className="font-display text-4xl font-bold text-ink">{previewResult.score} / 100</h1>
@@ -64,7 +66,7 @@ export default function PreviewQuiz({ unit, quiz, questions }) {
                         <div className="bg-accent-tint border-2 border-accent-border rounded-[16px] p-5 space-y-3">
                             <div className="flex items-center gap-2 font-display font-bold text-lg text-ink">
                                 <AlertTriangle className="w-5 h-5" aria-hidden="true" />
-                                <span>Simulasi Rekomendasi Remedial (Maks. 3 Lesson)</span>
+                                <span>Simulasi Rekomendasi Remedial (Maks. 3 Pelajaran)</span>
                             </div>
                             <div className="space-y-2">
                                 {previewResult.simulated_remedials.map((r, idx) => (
@@ -113,7 +115,7 @@ export default function PreviewQuiz({ unit, quiz, questions }) {
                 <div className="space-y-6">
                     <div className="bg-surface border border-border-subtle rounded-[20px] p-5 space-y-3">
                         <p className="text-xs font-bold uppercase text-ink-soft">
-                            Evaluasi Unit {unit.order_number}: {unit.title}
+                            Evaluasi Bagian {unit.order_number}: {unit.title}
                         </p>
                         <h1 className="font-display text-2xl font-bold text-ink">{quiz.title}</h1>
                         <p className="text-sm text-ink-soft">
@@ -157,7 +159,7 @@ export default function PreviewQuiz({ unit, quiz, questions }) {
                                 router.post(`/preview/quizzes/${unit.id}/evaluate`, { responses }, { preserveScroll: true })
                             }
                         >
-                            Hitung Simulasi Quiz
+                            Hitung Simulasi Kuis
                         </TactileButton>
                     </div>
                 </div>

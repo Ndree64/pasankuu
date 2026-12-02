@@ -19,7 +19,7 @@ export default function Register() {
 
     return (
         <GuestLayout showAuthLinks={false}>
-            <Head title="Daftar Akun Learner" />
+            <Head title="Daftar Akun Pelajar" />
 
             <div className="flex-1 flex items-center justify-center px-4 py-8 sm:py-12">
                 <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
@@ -36,7 +36,7 @@ export default function Register() {
                             Mari Belajar Pasan!
                         </h1>
                         <p className="text-sm text-ink-soft max-w-xs">
-                            Buat akun Learner gratis untuk langsung membuka Unit 1 dan menyimpan progres XP belajarmu.
+                            Buat akun Pelajar gratis untuk langsung membuka Bagian 1 dan menyimpan progres XP belajarmu.
                         </p>
                     </div>
 
@@ -46,7 +46,7 @@ export default function Register() {
                                 Daftar Akun Baru
                             </h2>
                             <p className="text-sm text-ink-soft mb-6">
-                                Pendaftaran publik membuat akun Learner secara otomatis.
+                                Pendaftaran publik membuat akun Pelajar secara otomatis.
                             </p>
 
                             <form onSubmit={handleSubmit} className="space-y-4">
@@ -96,7 +96,7 @@ export default function Register() {
 
                                 <div>
                                     <label htmlFor="password" className="block text-sm font-semibold text-ink mb-1.5">
-                                        Kata Sandi (minimal 8 karakter)
+                                        Password (minimal 8 karakter)
                                     </label>
                                     <input
                                         id="password"
@@ -121,13 +121,13 @@ export default function Register() {
                                         htmlFor="password_confirmation"
                                         className="block text-sm font-semibold text-ink mb-1.5"
                                     >
-                                        Konfirmasi Kata Sandi
+                                        Konfirmasi Password
                                     </label>
                                     <input
                                         id="password_confirmation"
                                         type="password"
                                         autoComplete="new-password"
-                                        placeholder="Ulangi kata sandi"
+                                        placeholder="Ulangi password"
                                         value={data.password_confirmation}
                                         onChange={(e) => setData('password_confirmation', e.target.value)}
                                         className="w-full h-12 px-3.5 rounded-[12px] border border-border-control bg-surface text-ink text-[15px]"
@@ -141,7 +141,7 @@ export default function Register() {
                                     disabled={processing}
                                     className="w-full"
                                 >
-                                    {processing ? 'Mendaftarkan...' : 'Buat Akun Learner'}
+                                    {processing ? 'Mendaftarkan...' : 'Buat Akun Pelajar'}
                                 </TactileButton>
                             </form>
 

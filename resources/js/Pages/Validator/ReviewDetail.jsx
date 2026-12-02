@@ -25,13 +25,13 @@ export default function ReviewDetail({ review, package: pkg }) {
                     className="inline-flex items-center gap-1.5 min-h-11 text-sm font-bold text-ink-soft hover:text-ink"
                 >
                     <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                    <span>Kembali ke Antrean Review</span>
+                    <span>Kembali ke Antrean Tinjauan</span>
                 </Link>
 
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
                         <p className="text-xs font-bold uppercase tracking-wider text-ink-soft">
-                            {pkg.unit_title} | {pkg.type === 'lesson' ? 'Paket Lesson' : 'Paket Quiz Unit'} v{pkg.content_version}
+                            {pkg.unit_title} | {pkg.type === 'lesson' ? 'Paket Pelajaran' : 'Paket Kuis Bagian'} v{pkg.content_version}
                         </p>
                         <div className="flex flex-wrap items-center gap-2.5 mt-1">
                             <h1 className="font-display text-2xl font-bold text-ink">{pkg.title}</h1>
@@ -51,7 +51,7 @@ export default function ReviewDetail({ review, package: pkg }) {
                 <div className="bg-surface-soft border border-border-control rounded-[16px] p-4 flex items-start gap-3">
                     <ShieldAlert className="w-5 h-5 text-ink shrink-0 mt-0.5" aria-hidden="true" />
                     <p className="text-sm text-ink-soft">
-                        Catatan peran: Validator memeriksa keakuratan Bahasa Pasan dan soal, lalu menyetujui atau meminta revisi. Penerbitan akhir ke Learner dilakukan oleh Admin.
+                        Catatan peran: Validator memeriksa keakuratan Bahasa Pasan dan soal, lalu menyetujui atau meminta revisi. Penerbitan akhir ke Pelajar dilakukan oleh Admin.
                     </p>
                 </div>
 
@@ -137,7 +137,7 @@ export default function ReviewDetail({ review, package: pkg }) {
                             <div key={q.id} className="bg-surface border border-border-subtle rounded-[16px] p-5 space-y-3">
                                 <p className="text-xs font-bold text-ink-soft">
                                     Soal #{idx + 1} | {questionTypeLabel(q.question_type)} | {q.points} poin
-                                    {q.primary_lesson_title ? ` | Lesson: ${q.primary_lesson_title}` : ''}
+                                    {q.primary_lesson_title ? ` | Pelajaran: ${q.primary_lesson_title}` : ''}
                                 </p>
                                 <p className="font-semibold text-base text-ink">{q.question_text}</p>
                                 <QuestionSummary question={q} />

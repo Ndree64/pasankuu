@@ -78,9 +78,9 @@ Setiap respons `Inertia::render(...)` secara otomatis menyertakan objek `props` 
 
 | Method | Endpoint | Route Name | Deskripsi & Kontrak Props / Payload | 
 | ----- | ----- | ----- | ----- | 
-| `GET` | `/learner/kamus` | `learner.dictionary` | Render `Learner/Dictionary.jsx`. Query: `?q=&unit=all|1|2|3|4-5`. Props: `vocabularies[]` (hanya `validation_status = approved`), `filters`. | 
-| `GET` | `/learner/papan-skor` | `learner.leaderboard` | Render `Learner/Leaderboard.jsx`. Props: `podium[]` (Top 3), `rankings[]` (`rank`, `user_id`, `full_name`, `total_xp`, `level`, `is_current_user`). | 
-| `GET` | `/learner/profil` | `learner.profile` | Render `Learner/Profile.jsx`. Props: `profile`, `level_info`, `badges[]`, `quiz_history[]`, `xp_history[]`. | 
+| `GET` | `/learner/kamus` | `learner.dictionary` | Render `Learner/Dictionary.jsx`. Query: `?q=&letter=` (huruf awal, opsional). Props: `vocabularies[]` (entri kamus mandiri berstatus `approved`, urut abjad), `letters[]` (huruf awal yang tersedia), `filters`. | 
+| `GET` | `/learner/papan-skor` | `learner.leaderboard` | Mengarahkan (*redirect*) ke `/learner/profil`. | 
+| `GET` | `/learner/profil` | `learner.profile` | Render `Learner/Profile.jsx`. Props: `profile`, `level_info`, `badges[]`, `quiz_history[]`, `xp_history[]`, `leaderboard[]` (maksimal 5 teratas), `current_user_rank`. | 
 
 ## 4. Spesifikasi Rute Validator (`middleware: ['auth', 'role:validator']`)
 
@@ -91,7 +91,9 @@ Setiap respons `Inertia::render(...)` secara otomatis menyertakan objek `props` 
 | `POST` | `/validator/reviews/{review}/approve` | `validator.reviews.approve` | Menyetujui konten (`approved`). Payload: `{ review_note? }`. Tidak menerbitkan konten langsung. | 
 | `POST` | `/validator/reviews/{review}/request-changes` | `validator.reviews.request-changes` | Meminta revisi (`changes_requested`). Payload: `{ review_note }` (**wajib diisi**). | 
 | `GET` | `/validator/riwayat` | `validator.history` | Render `Validator/ReviewHistory.jsx`. Props: `history[]` (riwayat keputusan validasi). | 
-| `GET` | `/validator/kamus` | `validator.dictionary` | Render `Validator/ReferenceDictionary.jsx`. Query: `?q=&status=`. Props: `vocabularies[]` (termasuk status `pending_review`). | 
+| `GET` | `/validator/kamus` | `validator.dictionary` | Render `Validator/ReferenceDictionary.jsx`. Query: `?q=&status=`. Props: `vocabularies[]` (seluruh entri kamus mandiri lintas status). | 
+| `POST` | `/validator/kamus/{vocabulary}/approve` | `validator.dictionary.approve` | Menyetujui entri kamus berstatus `pending_review` (menjadi `approved`). | 
+| `POST` | `/validator/kamus/{vocabulary}/request-changes` | `validator.dictionary.request-changes` | Mengembalikan entri kamus ke Admin (`changes_requested`). |
 
 ## 5. Spesifikasi Rute Admin (`middleware: ['auth', 'role:admin']`)
 
@@ -100,11 +102,15 @@ Setiap respons `Inertia::render(...)` secara otomatis menyertakan objek `props` 
 | Method | Endpoint | Route Name | Deskripsi & Kontrak Props / Payload | 
 | ----- | ----- | ----- | ----- | 
 | `GET` | `/admin` | `admin.dashboard` | Render `Admin/Dashboard.jsx`. Props: `pipeline_counts`, `priority_actions[]`, `learner_summary`. | 
-| `GET` | `/admin/units` | `admin.units.index` | Render `Admin/Units.jsx`. Props: `units[]` beserta daftar `lessons[]` dan status publikasinya. | 
-| `POST` | `/admin/units/{unit}/lessons` | `admin.lessons.store` | Membuat lesson draf baru. Payload: `{ title, description, objective, order_number }`. | 
-| `GET` | `/admin/lessons/{lesson}` | `admin.lessons.edit` | Render `Admin/LessonBuilder.jsx`. Props: `lesson`, `activities[]` (beserta materi, kosakata, contoh, soal, dan `answer_key`), `vocabularies[]`, `is_locked` (`true` jika `pending_review`). | 
-| `PUT` | `/admin/lessons/{lesson}` | `admin.lessons.update` | Memperbarui identitas lesson. Jika status `published`, server otomatis menaikkan `content_version` dan mengubah status ke `draft`. | 
+| `GET` | `/admin/units` | `admin.units.index` | Render `Admin/Units.jsx`. Props: `units[]` beserta daftar `lessons[]`, status publikasi, dan `quiz.questions_count`. | 
+| `POST` | `/admin/units` | `admin.units.store` | Membuat Unit baru beserta `UnitQuiz` pasangannya (`draft`, `passing_score = 75`). Payload: `{ title, description? }`. | 
+| `DELETE` | `/admin/units/{unit}` | `admin.units.destroy` | Menghapus Unit (ditolak jika tersisa 1 unit atau masih ada konten `pending_review`) dan mengurutkan ulang unit tersisa. | 
+| `POST` | `/admin/units/{unit}/lessons` | `admin.lessons.store` | Membuat pelajaran draf baru. Payload: `{ title, description, objective, order_number }`. | 
+| `DELETE` | `/admin/lessons/{lesson}` | `admin.lessons.destroy` | Menghapus pelajaran (ditolak jika berstatus `pending_review`) dan mengurutkan ulang pelajaran dalam unit. | 
+| `GET` | `/admin/lessons/{lesson}` | `admin.lessons.edit` | Render `Admin/LessonBuilder.jsx`. Props: `lesson`, `activities[]` (beserta materi, kosakata, contoh, soal, dan `answer_key`), `is_locked` (`true` jika `pending_review`), `reviews[]`. | 
+| `PUT` | `/admin/lessons/{lesson}` | `admin.lessons.update` | Memperbarui identitas pelajaran. Jika status `published`, server otomatis menaikkan `content_version` dan mengubah status ke `draft`. | 
 | `POST` | `/admin/lessons/{lesson}/activities` | `admin.lessons.activities.store` | Menambah aktivitas `material` atau `exercise`. | 
+| `DELETE` | `/admin/activities/{activity}` | `admin.activities.destroy` | Menghapus aktivitas dan mengurutkan ulang aktivitas tersisa. | 
 | `PATCH` | `/admin/lessons/{lesson}/activities/reorder` | `admin.lessons.activities.reorder` | Mengubah urutan aktivitas (`Naik`/`Turun`). Payload: `{ ordered_ids: ["uuid-1", "uuid-2", ...] }`. | 
 | `PUT` | `/admin/activities/{activity}/material` | `admin.activities.material.update` | Menyimpan konten materi, kosakata terkait, dan contoh kalimat. | 
 | `POST` | `/admin/activities/{activity}/questions` | `admin.activities.questions.store` | Menambah soal latihan (4 tipe soal) beserta `question_data`, `answer_key`, `points`, dan `explanation`. | 
@@ -126,7 +132,18 @@ Setiap respons `Inertia::render(...)` secara otomatis menyertakan objek `props` 
 | `POST` | `/admin/quizzes/{quiz}/publish` | `admin.quizzes.publish` | Menerbitkan quiz unit (hanya jika status `approved`). | 
 | `GET` | `/admin/validators` | `admin.validators.index` | Render `Admin/Validators.jsx`. Props: `validators[]`. | 
 | `POST` | `/admin/validators` | `admin.validators.store` | Membuat akun Validator baru. Payload: `{ full_name, username, email?, password }`. | 
-| `PATCH` | `/admin/validators/{profile}/toggle-status` | `admin.validators.toggle` | Mengaktifkan atau menonaktifkan akun Validator (`is_active`). | 
+| `PATCH` | `/admin/validators/{profile}/toggle-status` | `admin.validators.toggle` | Mengaktifkan atau menonaktifkan akun Validator (`is_active`). |
+
+### 5.3 Manajemen Kamus (entri mandiri)
+
+| Method | Endpoint | Route Name | Deskripsi |
+| ----- | ----- | ----- | ----- |
+| `GET` | `/admin/kamus` | `admin.dictionary.index` | Render `Admin/Dictionary.jsx`. Query: `?q=`. Props: `vocabularies[]` (urut abjad), `filters`. |
+| `POST` | `/admin/kamus` | `admin.dictionary.store` | Menambah entri berstatus `draft`. Payload: `{ pasan_word, indonesian_meaning, source_note? }` (pasangan kata + arti harus unik). |
+| `PUT` | `/admin/kamus/{vocabulary}` | `admin.dictionary.update` | Mengubah entri dan mengembalikannya ke `draft`. Ditolak saat `pending_review`. |
+| `DELETE` | `/admin/kamus/{vocabulary}` | `admin.dictionary.destroy` | Menghapus entri. Ditolak saat `pending_review`. |
+| `POST` | `/admin/kamus/{vocabulary}/submit-review` | `admin.dictionary.submit-review` | Mengajukan entri `draft` atau `changes_requested` ke Validator. |
+| `POST` | `/admin/kamus/{vocabulary}/cancel-review` | `admin.dictionary.cancel-review` | Membatalkan pengajuan kembali ke `draft`. | 
 
 ## 6. Spesifikasi Rute Mode Pratinjau (`middleware: ['auth', 'role:admin,validator']`)
 
@@ -144,7 +161,9 @@ Seluruh endpoint di bawah ini bersifat **stateless** (tidak menulis ke tabel pro
 
 Hanya **4 jenis soal terstruktur** yang didukung oleh sistem (`LessonQuestion` & `QuizQuestion`):
 
-### 7.1 Pilihan Ganda Pasan -> Indonesia (`mc_pasan_to_id`) & Indonesia -> Pasan (`mc_id_to_pasan`)
+### 7.1 Pilihan Ganda (`multiple_choice`)
+
+Digunakan untuk soal pilihan ganda baik terjemahan Bahasa Pasan -> Indonesia maupun Indonesia -> Pasan.
 
 ```
 // question_data (dikirim ke React)
@@ -165,7 +184,30 @@ Hanya **4 jenis soal terstruktur** yang didukung oleh sistem (`LessonQuestion` &
 
 ```
 
-### 7.2 Mencocokkan Pasangan (`matching`)
+### 7.2 Susun Kata (`word_order`)
+
+Bank kata dapat memuat kata pengecoh (*distractor*); penilaian bersifat eksak terhadap `correct_order`.
+
+```
+// question_data (dikirim ke React)
+{
+  "words": [
+    { "id": "W1", "text": "ren" },
+    { "id": "W2", "text": "ya'" },
+    { "id": "W3", "text": "kumu" },
+    { "id": "W4", "text": "se" }
+  ]
+}
+
+// answer_key (hanya di server / panel Admin & Validator)
+{ "correct_order": ["W2", "W1"] }
+
+// response_data (dikirim dari React Learner ke server)
+{ "ordered_words": ["W2", "W1"] }
+
+```
+
+### 7.3 Mencocokkan Pasangan (`matching`)
 
 ```
 // question_data
@@ -196,7 +238,7 @@ $$
 \text{earned\_points} = \frac{\text{jumlah pasangan benar}}{\text{total pasangan}} \times \text{points}
 $$
 
-### 7.3 Melengkapi Ungkapan / Kalimat Rumpang (`fill_blank`)
+### 7.4 Melengkapi Ungkapan / Kalimat Rumpang (`fill_blank`)
 
 ```
 // question_data

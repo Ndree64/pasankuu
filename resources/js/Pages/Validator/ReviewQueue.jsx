@@ -8,7 +8,7 @@ import EmptyState from '../../Components/UI/EmptyState';
 
 export default function ReviewQueue({ counts, reviews, active_filter }) {
     const tabs = [
-        { key: 'pending', label: `Menunggu Review (${counts.pending})` },
+        { key: 'pending', label: `Menunggu Tinjauan (${counts.pending})` },
         { key: 'approved', label: `Disetujui (${counts.approved})` },
         { key: 'changes_requested', label: `Perlu Revisi (${counts.changes_requested})` },
         { key: 'all', label: `Semua (${counts.total})` },
@@ -16,7 +16,7 @@ export default function ReviewQueue({ counts, reviews, active_filter }) {
 
     return (
         <AppLayout>
-            <Head title="Antrean Review Validator" />
+            <Head title="Antrean Tinjauan Validator" />
 
             <div className="space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -97,7 +97,7 @@ export default function ReviewQueue({ counts, reviews, active_filter }) {
                                 <div className="space-y-1">
                                     <div className="flex flex-wrap items-center gap-2">
                                         <span className="text-xs font-bold uppercase text-ink-soft">
-                                            {item.unit_title} | {item.type === 'lesson' ? 'Lesson' : 'Quiz Unit'} v{item.content_version}
+                                            {item.unit_title} | {item.type === 'lesson' ? 'Pelajaran' : 'Kuis Bagian'} v{item.content_version}
                                         </span>
                                         <StatusBadge status={item.status} />
                                     </div>
