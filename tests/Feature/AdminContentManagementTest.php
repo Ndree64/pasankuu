@@ -8,6 +8,7 @@ use App\Models\Lesson;
 use App\Models\LessonActivity;
 use App\Models\LessonQuestion;
 use App\Models\Profile;
+use App\Models\QuizQuestion;
 use App\Models\Unit;
 use App\Models\UnitQuiz;
 use App\Models\User;
@@ -429,4 +430,141 @@ test('admin can update unit title and description, rejects empty title, and bloc
         ->component('Admin/Units')
         ->where('units.0.title', 'Sapaan Dasar Ratahan')
     );
+});
+
+test('admin can import lesson questions as independent quiz snapshots across statuses with guards', function () {
+    $this->seed([InitialAdminSeeder::class, InitialCurriculumSeeder::class]);
+
+    $admin = User::where('username', 'admin')->firstOrFail();
+    $validator = User::where('username', 'validator')->firstOrFail();
+
+    $unit1 = Unit::where('order_number', 1)->firstOrFail();
+    $unit2 = Unit::where('order_number', 2)->firstOrFail();
+    $quiz1 = UnitQuiz::where('unit_id', $unit1->id)->firstOrFail();
+
+    $lessonDraft = Lesson::where('unit_id', $unit1->id)->where('order_number', 1)->firstOrFail();
+    $lessonPublished = Lesson::where('unit_id', $unit1->id)->where('order_number', 2)->firstOrFail();
+    $lessonPublished->update(['status' => ContentStatus::Published]);
+
+    $otherUnitLesson = Lesson::where('unit_id', $unit2->id)->where('order_number', 1)->firstOrFail();
+
+    $actDraft = $lessonDraft->activities()->create([
+        'activity_type' => ActivityType::Exercise,
+        'title' => 'Latihan Draf',
+        'order_number' => 1,
+        'is_required' => true,
+    ]);
+    $qMc = $actDraft->questions()->create([
+        'question_type' => QuestionType::MultipleChoice,
+        'question_text' => 'Soal PG Draf',
+        'question_data' => ['options' => [['id' => 'A', 'label' => 'Satu'], ['id' => 'B', 'label' => 'Dua']]],
+        'explanation' => 'Penjelasan PG',
+        'points' => 10,
+        'order_number' => 1,
+    ]);
+    $qMc->answerKey()->create(['answer_key' => ['correct_option' => 'B']]);
+
+    $actPublished = $lessonPublished->activities()->create([
+        'activity_type' => ActivityType::Exercise,
+        'title' => 'Latihan Terbit',
+        'order_number' => 1,
+        'is_required' => true,
+    ]);
+    $qWordOrder = $actPublished->questions()->create([
+        'question_type' => QuestionType::WordOrder,
+        'question_text' => 'Soal Susun Kata Terbit',
+        'question_data' => ['words' => [['id' => 'W1', 'text' => 'ren'], ['id' => 'W2', 'text' => "ya'"], ['id' => 'W3', 'text' => 'se']]],
+        'explanation' => 'Penjelasan Susun Kata',
+        'points' => 15,
+        'order_number' => 1,
+    ]);
+    $qWordOrder->answerKey()->create(['answer_key' => ['correct_order' => ['W2', 'W1']]]);
+
+    $actOther = $otherUnitLesson->activities()->create([
+        'activity_type' => ActivityType::Exercise,
+        'title' => 'Latihan Bagian 2',
+        'order_number' => 1,
+        'is_required' => true,
+    ]);
+    $qOtherUnit = $actOther->questions()->create([
+        'question_type' => QuestionType::MultipleChoice,
+        'question_text' => 'Soal Bagian Lain',
+        'question_data' => ['options' => [['id' => 'A', 'label' => 'X'], ['id' => 'B', 'label' => 'Y']]],
+        'points' => 10,
+        'order_number' => 1,
+    ]);
+    $qOtherUnit->answerKey()->create(['answer_key' => ['correct_option' => 'A']]);
+
+    // Validator is forbidden (403)
+    $this->actingAs($validator)
+        ->post("/admin/quizzes/{$quiz1->id}/questions/import", [
+            'lesson_question_ids' => [$qMc->id],
+        ])
+        ->assertForbidden();
+
+    // Admin sees lesson_question_bank on /admin/quizzes
+    $this->actingAs($admin)
+        ->get("/admin/quizzes?unit_id={$unit1->id}")
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Admin/Quizzes')
+            ->has('lesson_question_bank', 5)
+            ->where('lesson_question_bank.0.status', 'draft')
+            ->where('lesson_question_bank.0.questions.0.id', $qMc->id)
+            ->where('lesson_question_bank.1.status', 'published')
+            ->where('lesson_question_bank.1.questions.0.id', $qWordOrder->id)
+        );
+
+    // Import across draft & published lessons
+    $this->post("/admin/quizzes/{$quiz1->id}/questions/import", [
+        'lesson_question_ids' => [$qMc->id, $qWordOrder->id],
+    ])->assertRedirect()->assertSessionHasNoErrors();
+
+    $imported = QuizQuestion::with('answerKey')->where('quiz_id', $quiz1->id)->orderBy('order_number')->get();
+    expect($imported)->toHaveCount(2);
+    expect($imported[0]->primary_lesson_id)->toBe($lessonDraft->id);
+    expect($imported[0]->question_text)->toBe('Soal PG Draf');
+    expect($imported[0]->answerKey->answer_key)->toBe(['correct_option' => 'B']);
+    expect($imported[1]->primary_lesson_id)->toBe($lessonPublished->id);
+    expect($imported[1]->question_type)->toBe(QuestionType::WordOrder);
+    expect($imported[1]->answerKey->answer_key)->toBe(['correct_order' => ['W2', 'W1']]);
+
+    // Snapshot independence: modifying source question does not mutate quiz copy
+    $qMc->update(['question_text' => 'Soal PG Draf Diubah']);
+    $qMc->answerKey->update(['answer_key' => ['correct_option' => 'A']]);
+    expect($imported[0]->fresh()->question_text)->toBe('Soal PG Draf');
+    expect($imported[0]->answerKey->fresh()->answer_key)->toBe(['correct_option' => 'B']);
+
+    // Duplicate copy of same question is allowed
+    $this->post("/admin/quizzes/{$quiz1->id}/questions/import", [
+        'lesson_question_ids' => [$qWordOrder->id],
+    ])->assertRedirect()->assertSessionHasNoErrors();
+    expect(QuizQuestion::where('quiz_id', $quiz1->id)->count())->toBe(3);
+
+    // Reject cross-unit question
+    $this->post("/admin/quizzes/{$quiz1->id}/questions/import", [
+        'lesson_question_ids' => [$qOtherUnit->id],
+    ])->assertSessionHasErrors('lesson_question_ids');
+
+    // Reject overflow > 20 questions
+    $overflowIds = array_fill(0, 18, $qWordOrder->id);
+    $this->post("/admin/quizzes/{$quiz1->id}/questions/import", [
+        'lesson_question_ids' => $overflowIds,
+    ])->assertSessionHasErrors('questions');
+
+    // Reject import when quiz is pending_review
+    $quiz1->update(['status' => ContentStatus::PendingReview]);
+    $this->post("/admin/quizzes/{$quiz1->id}/questions/import", [
+        'lesson_question_ids' => [$qWordOrder->id],
+    ])->assertSessionHasErrors('status');
+
+    // Bump version and revert to draft when importing into published quiz
+    $quiz1->update(['status' => ContentStatus::Published, 'content_version' => 1]);
+    $this->post("/admin/quizzes/{$quiz1->id}/questions/import", [
+        'lesson_question_ids' => [$qWordOrder->id],
+    ])->assertRedirect()->assertSessionHasNoErrors();
+
+    $quiz1->refresh();
+    expect($quiz1->content_version)->toBe(2);
+    expect($quiz1->status)->toBe(ContentStatus::Draft);
 });

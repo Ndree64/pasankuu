@@ -2,10 +2,13 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\ActivityType;
 use App\Enums\ContentStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\SaveQuestionRequest;
 use App\Models\Lesson;
+use App\Models\LessonActivity;
+use App\Models\LessonQuestion;
 use App\Models\QuizQuestion;
 use App\Models\Unit;
 use App\Models\UnitQuiz;
@@ -29,22 +32,52 @@ class QuizController extends Controller
 
         $selectedQuiz = null;
         $unitLessons = [];
+        $lessonQuestionBank = [];
 
         if ($selectedUnitId) {
             $selectedQuiz = UnitQuiz::with(['questions' => fn ($q) => $q->orderBy('order_number'), 'questions.answerKey', 'questions.primaryLesson:id,title,order_number'])
                 ->where('unit_id', $selectedUnitId)
                 ->first();
 
-            $unitLessons = Lesson::where('unit_id', $selectedUnitId)
+            $lessons = Lesson::where('unit_id', $selectedUnitId)
+                ->with([
+                    'activities' => fn ($q) => $q->where('activity_type', ActivityType::Exercise)->orderBy('order_number'),
+                    'activities.questions.answerKey',
+                ])
                 ->orderBy('order_number')
-                ->get(['id', 'title', 'order_number'])
-                ->toArray();
+                ->get();
+
+            $unitLessons = $lessons->map(fn (Lesson $lesson) => [
+                'id' => $lesson->id,
+                'title' => $lesson->title,
+                'order_number' => $lesson->order_number,
+            ])->values()->all();
+
+            $lessonQuestionBank = $lessons->map(fn (Lesson $lesson) => [
+                'lesson_id' => $lesson->id,
+                'order_number' => $lesson->order_number,
+                'title' => $lesson->title,
+                'status' => $lesson->status->value,
+                'questions' => $lesson->activities
+                    ->flatMap(fn (LessonActivity $activity) => $activity->questions)
+                    ->map(fn (LessonQuestion $q) => [
+                        'id' => $q->id,
+                        'question_type' => $q->question_type->value,
+                        'question_text' => $q->question_text,
+                        'question_data' => $q->question_data,
+                        'answer_key' => $q->answerKey?->answer_key ?? [],
+                        'explanation' => $q->explanation,
+                        'points' => $q->points,
+                    ])
+                    ->values(),
+            ])->values();
         }
 
         return Inertia::render('Admin/Quizzes', [
             'units' => $units,
             'selected_unit_id' => $selectedUnitId,
             'unit_lessons' => $unitLessons,
+            'lesson_question_bank' => $lessonQuestionBank,
             'selected_quiz' => $selectedQuiz ? [
                 'id' => $selectedQuiz->id,
                 'unit_id' => $selectedQuiz->unit_id,
@@ -100,6 +133,70 @@ class QuizController extends Controller
         });
 
         return back()->with('success', 'Soal kuis berhasil ditambahkan.');
+    }
+
+    public function importQuestions(Request $request, UnitQuiz $quiz): RedirectResponse
+    {
+        $this->validationService->ensureEditable($quiz);
+
+        $validated = $request->validate([
+            'lesson_question_ids' => ['required', 'array', 'min:1'],
+            'lesson_question_ids.*' => ['required', 'uuid'],
+        ], [
+            'lesson_question_ids.required' => 'Pilih minimal satu soal pelajaran untuk disalin ke kuis.',
+            'lesson_question_ids.min' => 'Pilih minimal satu soal pelajaran untuk disalin ke kuis.',
+        ]);
+
+        $requestedIds = $validated['lesson_question_ids'];
+        $sources = LessonQuestion::with(['activity.lesson:id,unit_id', 'answerKey'])
+            ->whereIn('id', $requestedIds)
+            ->whereHas('activity.lesson', fn ($q) => $q->where('unit_id', $quiz->unit_id))
+            ->get()
+            ->keyBy('id');
+
+        foreach ($requestedIds as $id) {
+            if (! $sources->has($id)) {
+                return back()->withErrors([
+                    'lesson_question_ids' => 'Hanya soal dari pelajaran pada bagian yang sama yang dapat disalin ke kuis ini.',
+                ]);
+            }
+        }
+
+        $currentCount = $quiz->questions()->count();
+        $incomingCount = count($requestedIds);
+
+        if ($currentCount + $incomingCount > 20) {
+            $remaining = max(0, 20 - $currentCount);
+
+            return back()->withErrors([
+                'questions' => "Kuis Bagian maksimal memiliki 20 soal (sisa slot saat ini: {$remaining} soal).",
+            ]);
+        }
+
+        DB::transaction(function () use ($quiz, $requestedIds, $sources) {
+            $this->validationService->bumpVersionIfPublished($quiz);
+            $nextOrder = (int) $quiz->questions()->max('order_number') + 1;
+
+            foreach ($requestedIds as $sourceId) {
+                $source = $sources->get($sourceId);
+
+                $question = $quiz->questions()->create([
+                    'primary_lesson_id' => $source->activity->lesson_id,
+                    'question_type' => $source->question_type,
+                    'question_text' => $source->question_text,
+                    'question_data' => $source->question_data,
+                    'explanation' => $source->explanation,
+                    'points' => $source->points,
+                    'order_number' => $nextOrder++,
+                ]);
+
+                $question->answerKey()->create([
+                    'answer_key' => $source->answerKey?->answer_key ?? [],
+                ]);
+            }
+        });
+
+        return back()->with('success', "{$incomingCount} soal pelajaran berhasil disalin ke Kuis Bagian.");
     }
 
     public function updateQuestion(SaveQuestionRequest $request, QuizQuestion $question): RedirectResponse

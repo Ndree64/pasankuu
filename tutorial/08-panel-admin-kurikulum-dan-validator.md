@@ -2559,10 +2559,13 @@ Buat berkas `app/Http/Controllers/Admin/QuizController.php` dengan isi lengkap b
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\ActivityType;
 use App\Enums\ContentStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\SaveQuestionRequest;
 use App\Models\Lesson;
+use App\Models\LessonActivity;
+use App\Models\LessonQuestion;
 use App\Models\QuizQuestion;
 use App\Models\Unit;
 use App\Models\UnitQuiz;
@@ -2586,22 +2589,52 @@ class QuizController extends Controller
 
         $selectedQuiz = null;
         $unitLessons = [];
+        $lessonQuestionBank = [];
 
         if ($selectedUnitId) {
             $selectedQuiz = UnitQuiz::with(['questions' => fn ($q) => $q->orderBy('order_number'), 'questions.answerKey', 'questions.primaryLesson:id,title,order_number'])
                 ->where('unit_id', $selectedUnitId)
                 ->first();
 
-            $unitLessons = Lesson::where('unit_id', $selectedUnitId)
+            $lessons = Lesson::where('unit_id', $selectedUnitId)
+                ->with([
+                    'activities' => fn ($q) => $q->where('activity_type', ActivityType::Exercise)->orderBy('order_number'),
+                    'activities.questions.answerKey',
+                ])
                 ->orderBy('order_number')
-                ->get(['id', 'title', 'order_number'])
-                ->toArray();
+                ->get();
+
+            $unitLessons = $lessons->map(fn (Lesson $lesson) => [
+                'id' => $lesson->id,
+                'title' => $lesson->title,
+                'order_number' => $lesson->order_number,
+            ])->values()->all();
+
+            $lessonQuestionBank = $lessons->map(fn (Lesson $lesson) => [
+                'lesson_id' => $lesson->id,
+                'order_number' => $lesson->order_number,
+                'title' => $lesson->title,
+                'status' => $lesson->status->value,
+                'questions' => $lesson->activities
+                    ->flatMap(fn (LessonActivity $activity) => $activity->questions)
+                    ->map(fn (LessonQuestion $q) => [
+                        'id' => $q->id,
+                        'question_type' => $q->question_type->value,
+                        'question_text' => $q->question_text,
+                        'question_data' => $q->question_data,
+                        'answer_key' => $q->answerKey?->answer_key ?? [],
+                        'explanation' => $q->explanation,
+                        'points' => $q->points,
+                    ])
+                    ->values(),
+            ])->values();
         }
 
         return Inertia::render('Admin/Quizzes', [
             'units' => $units,
             'selected_unit_id' => $selectedUnitId,
             'unit_lessons' => $unitLessons,
+            'lesson_question_bank' => $lessonQuestionBank,
             'selected_quiz' => $selectedQuiz ? [
                 'id' => $selectedQuiz->id,
                 'unit_id' => $selectedQuiz->unit_id,
@@ -2657,6 +2690,70 @@ class QuizController extends Controller
         });
 
         return back()->with('success', 'Soal kuis berhasil ditambahkan.');
+    }
+
+    public function importQuestions(Request $request, UnitQuiz $quiz): RedirectResponse
+    {
+        $this->validationService->ensureEditable($quiz);
+
+        $validated = $request->validate([
+            'lesson_question_ids' => ['required', 'array', 'min:1'],
+            'lesson_question_ids.*' => ['required', 'uuid'],
+        ], [
+            'lesson_question_ids.required' => 'Pilih minimal satu soal pelajaran untuk disalin ke kuis.',
+            'lesson_question_ids.min' => 'Pilih minimal satu soal pelajaran untuk disalin ke kuis.',
+        ]);
+
+        $requestedIds = $validated['lesson_question_ids'];
+        $sources = LessonQuestion::with(['activity.lesson:id,unit_id', 'answerKey'])
+            ->whereIn('id', $requestedIds)
+            ->whereHas('activity.lesson', fn ($q) => $q->where('unit_id', $quiz->unit_id))
+            ->get()
+            ->keyBy('id');
+
+        foreach ($requestedIds as $id) {
+            if (! $sources->has($id)) {
+                return back()->withErrors([
+                    'lesson_question_ids' => 'Hanya soal dari pelajaran pada bagian yang sama yang dapat disalin ke kuis ini.',
+                ]);
+            }
+        }
+
+        $currentCount = $quiz->questions()->count();
+        $incomingCount = count($requestedIds);
+
+        if ($currentCount + $incomingCount > 20) {
+            $remaining = max(0, 20 - $currentCount);
+
+            return back()->withErrors([
+                'questions' => "Kuis Bagian maksimal memiliki 20 soal (sisa slot saat ini: {$remaining} soal).",
+            ]);
+        }
+
+        DB::transaction(function () use ($quiz, $requestedIds, $sources) {
+            $this->validationService->bumpVersionIfPublished($quiz);
+            $nextOrder = (int) $quiz->questions()->max('order_number') + 1;
+
+            foreach ($requestedIds as $sourceId) {
+                $source = $sources->get($sourceId);
+
+                $question = $quiz->questions()->create([
+                    'primary_lesson_id' => $source->activity->lesson_id,
+                    'question_type' => $source->question_type,
+                    'question_text' => $source->question_text,
+                    'question_data' => $source->question_data,
+                    'explanation' => $source->explanation,
+                    'points' => $source->points,
+                    'order_number' => $nextOrder++,
+                ]);
+
+                $question->answerKey()->create([
+                    'answer_key' => $source->answerKey?->answer_key ?? [],
+                ]);
+            }
+        });
+
+        return back()->with('success', "{$incomingCount} soal pelajaran berhasil disalin ke Kuis Bagian.");
     }
 
     public function updateQuestion(SaveQuestionRequest $request, QuizQuestion $question): RedirectResponse
@@ -2729,7 +2826,7 @@ Selanjutnya, buat berkas `resources/js/Pages/Admin/Quizzes.jsx` dengan isi lengk
 ```jsx
 import React, { useState } from 'react';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { ArrowLeft, Plus, Send, Globe, RotateCcw, Lock, AlertCircle } from 'lucide-react';
+import { ArrowLeft, Plus, CopyPlus, Send, Globe, RotateCcw, Lock, AlertCircle } from 'lucide-react';
 import AppLayout from '../../Layouts/AppLayout';
 import StatusBadge from '../../Components/UI/StatusBadge';
 import ProgressBar from '../../Components/UI/ProgressBar';
@@ -2738,13 +2835,58 @@ import EmptyState from '../../Components/UI/EmptyState';
 import QuestionSummary, { questionTypeLabel } from '../../Components/UI/QuestionSummary';
 import QuestionEditor from '../../Components/Admin/QuestionEditor';
 
-export default function Quizzes({ units, selected_unit_id, unit_lessons, selected_quiz }) {
+export default function Quizzes({
+    units,
+    selected_unit_id,
+    unit_lessons,
+    lesson_question_bank = [],
+    selected_quiz,
+}) {
     const { errors } = usePage().props;
     const [showAdd, setShowAdd] = useState(false);
+    const [showImport, setShowImport] = useState(false);
+    const [selectedImportIds, setSelectedImportIds] = useState([]);
+    const [importing, setImporting] = useState(false);
     const [editingId, setEditingId] = useState(null);
 
     const questionCount = selected_quiz?.questions?.length || 0;
     const isCountValid = questionCount >= 15 && questionCount <= 20;
+    const remainingSlots = Math.max(0, 20 - questionCount);
+    const totalLessonQuestions = lesson_question_bank.reduce(
+        (sum, lesson) => sum + (lesson.questions?.length || 0),
+        0
+    );
+    const existingQuestionTexts = new Set(
+        (selected_quiz?.questions || []).map((q) => q.question_text)
+    );
+
+    const toggleImportId = (questionId) => {
+        setSelectedImportIds((prev) =>
+            prev.includes(questionId)
+                ? prev.filter((id) => id !== questionId)
+                : [...prev, questionId]
+        );
+    };
+
+    const handleImportSubmit = (e) => {
+        e.preventDefault();
+        if (!selected_quiz || selectedImportIds.length === 0 || selectedImportIds.length > remainingSlots) {
+            return;
+        }
+        setImporting(true);
+        router.post(
+            `/admin/quizzes/${selected_quiz.id}/questions/import`,
+            { lesson_question_ids: selectedImportIds },
+            {
+                preserveScroll: true,
+                onFinish: () => setImporting(false),
+                onSuccess: () => {
+                    setShowImport(false);
+                    setSelectedImportIds([]);
+                },
+            }
+        );
+    };
 
     return (
         <AppLayout>
@@ -2776,7 +2918,12 @@ export default function Quizzes({ units, selected_unit_id, unit_lessons, selecte
                         <select
                             id="unit_selector"
                             value={selected_unit_id || ''}
-                            onChange={(e) => router.get('/admin/quizzes', { unit_id: e.target.value })}
+                            onChange={(e) => {
+                                setShowAdd(false);
+                                setShowImport(false);
+                                setSelectedImportIds([]);
+                                router.get('/admin/quizzes', { unit_id: e.target.value });
+                            }}
                             className="h-12 px-4 rounded-[12px] border border-border-control bg-surface font-semibold text-sm text-ink"
                         >
                             {units.map((u) => (
@@ -2858,8 +3005,155 @@ export default function Quizzes({ units, selected_unit_id, unit_lessons, selecte
                         )}
 
                         {!selected_quiz.is_locked && questionCount < 20 && (
-                            <div>
-                                {showAdd ? (
+                            <div className="space-y-4">
+                                {showImport ? (
+                                    <form
+                                        onSubmit={handleImportSubmit}
+                                        className="bg-surface border border-border-subtle rounded-[20px] shadow-focal p-5 space-y-4"
+                                    >
+                                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-border-subtle">
+                                            <div>
+                                                <h3 className="font-display text-lg font-bold text-ink">
+                                                    Ambil dari Soal Pelajaran
+                                                </h3>
+                                                <p className="text-xs text-ink-soft">
+                                                    Pilih soal dari pelajaran pada bagian ini (semua status diterima) untuk disalin ke kuis. Dipilih:{' '}
+                                                    <strong className="text-ink">{selectedImportIds.length}</strong> | Sisa slot:{' '}
+                                                    <strong className="text-ink">{remainingSlots} soal</strong>
+                                                </p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setShowImport(false);
+                                                    setSelectedImportIds([]);
+                                                }}
+                                                className="self-start sm:self-auto min-h-11 px-3 rounded-[10px] border border-border-control bg-surface text-xs font-bold text-ink"
+                                            >
+                                                Tutup
+                                            </button>
+                                        </div>
+
+                                        {(errors?.lesson_question_ids || errors?.questions) && (
+                                            <div role="alert" className="p-3 rounded-[12px] bg-brand-tint border border-brand text-xs font-semibold text-brand flex items-start gap-2">
+                                                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                                                <span>{errors.lesson_question_ids || errors.questions}</span>
+                                            </div>
+                                        )}
+
+                                        {totalLessonQuestions === 0 ? (
+                                            <EmptyState
+                                                title="Belum ada soal di pelajaran pada bagian ini"
+                                                description="Tambahkan soal latihan pada pelajaran terlebih dahulu atau gunakan tombol Tambah Soal Manual."
+                                                actionLabel="Kelola Pelajaran di Kurikulum"
+                                                actionHref="/admin/units"
+                                            />
+                                        ) : (
+                                            <div className="space-y-4 max-h-[480px] overflow-y-auto pr-1">
+                                                {lesson_question_bank.map((lesson) => {
+                                                    if (!lesson.questions || lesson.questions.length === 0) {
+                                                        return null;
+                                                    }
+
+                                                    return (
+                                                        <div key={lesson.lesson_id} className="space-y-2.5">
+                                                            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                                                                <div className="flex flex-wrap items-center gap-2">
+                                                                    <span className="text-sm font-bold text-ink">
+                                                                        Pelajaran {lesson.order_number}: {lesson.title}
+                                                                    </span>
+                                                                    <StatusBadge status={lesson.status} />
+                                                                </div>
+                                                                <span className="text-xs font-semibold text-ink-soft">
+                                                                    {lesson.questions.length} soal
+                                                                </span>
+                                                            </div>
+
+                                                            <div className="space-y-2">
+                                                                {lesson.questions.map((q) => {
+                                                                    const isChecked = selectedImportIds.includes(q.id);
+                                                                    const alreadyInQuiz = existingQuestionTexts.has(q.question_text);
+
+                                                                    return (
+                                                                        <label
+                                                                            key={q.id}
+                                                                            className={`flex items-start gap-3 p-3.5 rounded-[12px] border cursor-pointer transition-colors min-h-11 ${
+                                                                                isChecked
+                                                                                    ? 'bg-surface-highlight border-2 border-brand'
+                                                                                    : 'bg-surface-soft border-border-subtle hover:bg-surface'
+                                                                            }`}
+                                                                        >
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={isChecked}
+                                                                                disabled={importing}
+                                                                                onChange={() => toggleImportId(q.id)}
+                                                                                className="mt-1 w-4 h-4 accent-brand shrink-0"
+                                                                            />
+                                                                            <div className="flex-1 space-y-1 min-w-0">
+                                                                                <div className="flex flex-wrap items-center gap-2">
+                                                                                    <span className="text-xs font-bold text-ink-soft">
+                                                                                        {questionTypeLabel(q.question_type)} | {q.points} poin
+                                                                                    </span>
+                                                                                    {alreadyInQuiz && (
+                                                                                        <span className="px-2 py-0.5 rounded-[6px] bg-accent-tint border border-accent-border text-[11px] font-bold text-ink">
+                                                                                            Sudah ada di kuis
+                                                                                        </span>
+                                                                                    )}
+                                                                                </div>
+                                                                                <p className="text-sm font-semibold text-ink">
+                                                                                    {q.question_text}
+                                                                                </p>
+                                                                            </div>
+                                                                        </label>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+
+                                        {selectedImportIds.length > remainingSlots && (
+                                            <div role="alert" className="p-3 rounded-[12px] bg-brand-tint border border-brand text-xs font-semibold text-brand flex items-center gap-2">
+                                                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                                <span>
+                                                    Jumlah pilihan ({selectedImportIds.length}) melebihi sisa kuota ({remainingSlots} soal). Kurangi pilihan Anda.
+                                                </span>
+                                            </div>
+                                        )}
+
+                                        <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-border-subtle">
+                                            <TactileButton
+                                                variant="neutral"
+                                                disabled={importing}
+                                                onClick={() => {
+                                                    setShowImport(false);
+                                                    setSelectedImportIds([]);
+                                                }}
+                                            >
+                                                Batal
+                                            </TactileButton>
+                                            <TactileButton
+                                                type="submit"
+                                                variant="brand"
+                                                disabled={
+                                                    importing ||
+                                                    selectedImportIds.length === 0 ||
+                                                    selectedImportIds.length > remainingSlots
+                                                }
+                                            >
+                                                <CopyPlus className="w-4 h-4" aria-hidden="true" />
+                                                <span>
+                                                    {importing
+                                                        ? 'Menyalin Soal...'
+                                                        : `Salin ${selectedImportIds.length} Soal ke Kuis`}
+                                                </span>
+                                            </TactileButton>
+                                        </div>
+                                    </form>
+                                ) : showAdd ? (
                                     <QuestionEditor
                                         unitLessons={unit_lessons}
                                         disabled={selected_quiz.is_locked}
@@ -2872,10 +3166,28 @@ export default function Quizzes({ units, selected_unit_id, unit_lessons, selecte
                                         }}
                                     />
                                 ) : (
-                                    <TactileButton variant="brand" onClick={() => setShowAdd(true)}>
-                                        <Plus className="w-4 h-4" aria-hidden="true" />
-                                        <span>Tambah Soal Kuis</span>
-                                    </TactileButton>
+                                    <div className="flex flex-wrap gap-2.5">
+                                        <TactileButton
+                                            variant="brand"
+                                            onClick={() => {
+                                                setShowAdd(false);
+                                                setShowImport(true);
+                                            }}
+                                        >
+                                            <CopyPlus className="w-4 h-4" aria-hidden="true" />
+                                            <span>Ambil dari Soal Pelajaran</span>
+                                        </TactileButton>
+                                        <TactileButton
+                                            variant="neutral"
+                                            onClick={() => {
+                                                setShowImport(false);
+                                                setShowAdd(true);
+                                            }}
+                                        >
+                                            <Plus className="w-4 h-4" aria-hidden="true" />
+                                            <span>Tambah Soal Manual</span>
+                                        </TactileButton>
+                                    </div>
                                 )}
                             </div>
                         )}
@@ -3727,6 +4039,7 @@ Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->grou
     Route::post('/lessons/{lesson}/publish', [LessonBuilderController::class, 'publish'])->name('lessons.publish');
 
     Route::get('/quizzes', [AdminQuizController::class, 'index'])->name('quizzes.index');
+    Route::post('/quizzes/{quiz}/questions/import', [AdminQuizController::class, 'importQuestions'])->name('quizzes.questions.import');
     Route::post('/quizzes/{quiz}/questions', [AdminQuizController::class, 'storeQuestion'])->name('quizzes.questions.store');
     Route::put('/quiz-questions/{question}', [AdminQuizController::class, 'updateQuestion'])->name('quiz-questions.update');
     Route::delete('/quiz-questions/{question}', [AdminQuizController::class, 'destroyQuestion'])->name('quiz-questions.destroy');
