@@ -1,31 +1,504 @@
-[Sebelumnya: Modul 04](./04-engine-soal-dan-layanan-inti.md) | [Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | [Selanjutnya: Modul 06](./06-kuis-bagian-dan-remedial-adaptif.md)
+[Sebelumnya: Modul 02](./02-inc1b-kurikulum-soal-dan-seeder-awal.md) | [Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | [Selanjutnya: Modul 04](./04-inc1d-kuis-unit-dan-buka-bagian-berikutnya.md)
 
-# Modul 05: Alur Belajar Pelajaran Pelajar (`LearningPath` & `LessonPlayer`)
+# Modul 03 (Increment 1C): Jalur Belajar dan Pelajaran Learner
 
-Pada modul ini, kita membangun pengalaman belajar inti untuk peran `learner` pada mode reguler: layanan transaksi belajar `LearningService` (v1), halaman jalur belajar zig-zag `LearningPath` (v1), pemutar pelajaran fokus `LessonPlayer` yang menjaga ketat kerahasiaan kunci jawaban, pembaruan shared flash Inertia serta rute `learner`, hingga pengujian keamanan dan kelulusan `LessonLearningAndSecurityTest` (v1).
+Pada modul ini, kita menuntaskan irisan vertikal pertama (**Increment 1**) sehingga seorang Pelajar benar-benar bisa mendaftar, masuk ke halaman Jalur Belajar (`/learner`), membuka **Pelajaran 1.1**, membaca dua kartu materi, mengerjakan soal latihan terstruktur, menerima umpan balik langsung per soal, serta lulus atau mengulang pelajaran dengan penyimpanan progres ke database.
 
-*(Dukungan Kuis Bagian dan mode remedial ditambahkan pada Modul 06, sedangkan pemberian XP, Level, Badge, dan tombol Kamus ditambahkan pada Modul 07.)*
+Seluruh pembangunan tetap mengikuti batasan **True Vertical Slice**:
+1. **Komponen UI & Layout Belajar (`ProgressBar`, `StatusBadge`, `EmptyState`, `AppLayout` v1, `FocusLayout`):** `AppLayout` v1 difokuskan untuk Pelajar terlebih dahulu (hanya menu `Belajar` `/learner`, kartu identitas pengguna, dan tombol keluar — tanpa *pill* XP, tanpa tautan 404 ke Kamus/Profil, dan tanpa menu Admin/Validator maupun banner pratinjau).
+2. **`LearningService` v1:** Mode belajar reguler tanpa kolom/logika remedial atau gamifikasi XP (`xp_awarded => 0`, `new_badges => []`).
+3. **`LearningPathController` v1 & `LearningPath.jsx` v1:** Menampilkan banner Bagian, simpul zig-zag `LessonNode`, serta kartu `Progres Kurikulum` di `rightRail`.
+4. **`LessonController` v1 & `LessonPlayer.jsx`:** Memutar aktivitas materi dan latihan dengan proyeksi kolom eksplisit anti-bocor kunci jawaban.
+5. **Rute, Flash & `LessonLearningAndSecurityTest` v1:** Verifikasi otomatis anti-bocor kunci jawaban dan transaksi kelulusan, ditutup dengan uji coba langsung **Pelajaran 1.1** di browser.
+
+Buat branch Git baru di atas `inc-1b-kurikulum-soal` sebelum memulai:
+
+```powershell
+git checkout -b inc-1c-lesson-learner
+```
+
+**Penjelasan Kode — Branch Git Increment 1C**
+- **Fungsi & Tujuan:** Mengisolasi seluruh kode antarmuka dan alur belajar reguler Pelajar pada branch `inc-1c-lesson-learner`.
+- **Penjelasan Kode:** `git checkout -b inc-1c-lesson-learner` membuat cabang baru dari posisi akhir Increment 1B agar riwayat perubahan tiap increment tetap bersih.
+- **Breakdown Query & Skema/Transaksi:** Tidak ada interaksi database; perintah hanya membuat branch Git lokal.
 
 ---
 
-## Task 5.1: Membangun `LearningService` v1 (Mode Reguler dan Transaksi Kelulusan)
+## Task 3.1: Komponen UI & Layout Belajar `[BARU]`
 
 ### Tujuan dan Konsep
 
-Seluruh logika bisnis selama pelajar mengerjakan satu pelajaran dipusatkan di `App\Services\LearningService`. Pemisahan ini menjaga controller tetap tipis dan memastikan aturan kritis berikut berjalan atomik di dalam `DB::transaction()`:
+Untuk merender Jalur Belajar dan Pemutar Pelajaran dengan konsisten sesuai Design System Pasanku, kita menambahkan tiga komponen UI dasar (`ProgressBar`, `StatusBadge`, `EmptyState`) serta dua layout utama:
 
-1. **Sesi percobaan reguler (`startOrResumeAttempt`):** Mencari percobaan berstatus `in_progress` dengan `attempt_type = 'regular'` untuk kombinasi `(user_id, lesson_id)`. Jika belum ada, sistem membuat `LessonAttempt` baru dengan `attempt_number` berurutan, `'remedial_assignment_id' => null`, dan `content_version` pelajaran saat itu.
-2. **Progres aktivitas (`completeActivity`):** Menyimpan penyelesaian aktivitas pada `LessonActivityProgress` menggunakan `progress_type` dan `remedial_assignment_id` milik `$attempt`, sehingga sejak awal skemanya sudah siap memisahkan progres reguler dan remedial.
-3. **Penilaian jawaban di server (`submitResponse`):** Memastikan percobaan masih `in_progress`, memanggil `ScoringService::gradeQuestion()` (yang baru me-load `answerKey` di sisi server), menyimpan `LessonResponse`, lalu otomatis menandai aktivitas latihan selesai jika seluruh soal dalam aktivitas tersebut sudah terjawab.
-4. **Transaksi kelulusan (`finishAttempt`):** Memverifikasi bahwa seluruh aktivitas materi wajib (`is_required`) sudah diselesaikan dan seluruh soal latihan sudah dijawab. Jika skor akhir memenuhi ambang lulus `75.0`, sistem memperbarui `LearnerLessonProgress` dengan `best_score = max(...)` serta mengembalikan `xp_awarded => 0` dan `new_badges => []` (nanti diisi oleh `GamificationService` di Modul 07).
+- **`AppLayout` (v1):** Layout aplikasi dengan *left sidebar* untuk tablet/desktop, *top bar* & *bottom navigation* untuk ponsel, serta slot `rightRail` opsional. Pada versi v1 ini, menu dibatasi khusus pada `Belajar` (`/learner`) dan tombol keluar agar tidak ada tautan buntu (`404`) sebelum Kamus, Profil, Admin, dan Validator dibangun pada increment berikutnya.
+- **`FocusLayout`:** Layout sesi belajar bebas distraksi tanpa bilah navigasi samping/bawah; hanya menampilkan tombol tutup (`X`) menuju `closeHref`, bilah progres di bagian atas, serta area konten terpusat (`max-w-[960px]`).
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Services/LearningService.php` `[BARU]`
+- `resources/js/Components/UI/ProgressBar.jsx` `[BARU]`
+- `resources/js/Components/UI/StatusBadge.jsx` `[BARU]`
+- `resources/js/Components/UI/EmptyState.jsx` `[BARU]`
+- `resources/js/Layouts/AppLayout.jsx` `[BARU]` *(v1: khusus menu Learner `/learner`)*
+- `resources/js/Layouts/FocusLayout.jsx` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
-1. Buat berkas `app/Services/LearningService.php` dengan isi lengkap berikut:
+#### 1. `resources/js/Components/UI/ProgressBar.jsx` `[BARU]`
+
+```jsx
+import React from 'react';
+
+export default function ProgressBar({
+    value = 0,
+    max = 100,
+    tone = 'success',
+    label = 'Progres belajar',
+    className = '',
+}) {
+    const percentage = max > 0 ? Math.min(100, Math.max(0, Math.round((value / max) * 100))) : 0;
+    const barColor = tone === 'accent' ? 'bg-accent' : 'bg-success';
+
+    return (
+        <div
+            role="progressbar"
+            aria-label={label}
+            aria-valuenow={percentage}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className={`w-full h-3.5 rounded-full bg-surface-soft border border-border-subtle overflow-hidden ${className}`}
+        >
+            <div
+                className={`h-full rounded-full transition-all duration-200 ${barColor}`}
+                style={{ width: `${percentage}%` }}
+            />
+        </div>
+    );
+}
+```
+
+**Penjelasan Kode — `resources/js/Components/UI/ProgressBar.jsx`**
+- **Fungsi & Tujuan:** Menampilkan bilah progres persentase yang aksesibel pada `FocusLayout` dan kartu `Progres Kurikulum`.
+- **Penjelasan Kode:** Menghitung `percentage` terjepit di rentang `0–100` dengan pengaman `max > 0`, mendukung dua varian token warna (`bg-success` dan `bg-accent`), serta melampirkan atribut ARIA `role="progressbar"`, `aria-valuenow`, `aria-valuemin`, dan `aria-valuemax`.
+- **Breakdown Query & Skema/Transaksi:** Komponen tampilan murni di sisi klien; tidak mengakses server atau database.
+
+#### 2. `resources/js/Components/UI/StatusBadge.jsx` `[BARU]`
+
+```jsx
+import React from 'react';
+import { CheckCircle2, Clock, Pencil, Lock, AlertTriangle, Globe } from 'lucide-react';
+
+const STATUS_MAP = {
+    draft: {
+        label: 'Draf',
+        classes: 'bg-surface-soft text-ink-soft border-border-control',
+        Icon: Pencil,
+    },
+    pending_review: {
+        label: 'Menunggu Tinjauan',
+        classes: 'bg-accent-tint text-ink border-accent-border',
+        Icon: Clock,
+    },
+    pending: {
+        label: 'Menunggu Tinjauan',
+        classes: 'bg-accent-tint text-ink border-accent-border',
+        Icon: Clock,
+    },
+    changes_requested: {
+        label: 'Perlu Revisi',
+        classes: 'bg-brand-tint text-brand border-brand',
+        Icon: AlertTriangle,
+    },
+    approved: {
+        label: 'Disetujui',
+        classes: 'bg-success-tint text-success border-success',
+        Icon: CheckCircle2,
+    },
+    published: {
+        label: 'Terbit',
+        classes: 'bg-success text-white border-success-lip',
+        Icon: Globe,
+    },
+    passed: {
+        label: 'Lulus',
+        classes: 'bg-success-tint text-success border-success',
+        Icon: CheckCircle2,
+    },
+    failed: {
+        label: 'Belum Lulus',
+        classes: 'bg-brand-tint text-brand border-brand',
+        Icon: AlertTriangle,
+    },
+    locked: {
+        label: 'Terkunci',
+        classes: 'bg-locked text-ink-soft border-border-control',
+        Icon: Lock,
+    },
+};
+
+export default function StatusBadge({ status, labelOverride = null, className = '' }) {
+    const config = STATUS_MAP[status] ?? {
+        label: status,
+        classes: 'bg-surface-soft text-ink-soft border-border-control',
+        Icon: Clock,
+    };
+    const Icon = config.Icon;
+
+    return (
+        <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] border text-xs font-semibold leading-none whitespace-nowrap ${config.classes} ${className}`}
+        >
+            <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{labelOverride ?? config.label}</span>
+        </span>
+    );
+}
+```
+
+**Penjelasan Kode — `resources/js/Components/UI/StatusBadge.jsx`**
+- **Fungsi & Tujuan:** Menampilkan badge status domain (kelulusan soal/pelajaran maupun status konten) dengan kombinasi warna, teks, dan ikon agar tidak bergantung pada warna saja.
+- **Penjelasan Kode:** Memetakan key status di `STATUS_MAP` ke pasangan warna token `@theme`, label Bahasa Indonesia, dan ikon Lucide, serta mendukung `labelOverride` (misalnya `'Tersimpan: Benar'` atau `'Lulus Pelajaran'` pada `LessonPlayer`).
+- **Breakdown Query & Skema/Transaksi:** Komponen presentasi murni tanpa panggilan jaringan.
+
+#### 3. `resources/js/Components/UI/EmptyState.jsx` `[BARU]`
+
+```jsx
+import React from 'react';
+import TactileButton from './TactileButton';
+
+export default function EmptyState({
+    title = 'Belum ada data',
+    description = 'Data yang diminta belum tersedia saat ini.',
+    actionLabel = null,
+    actionHref = null,
+    onAction = null,
+}) {
+    return (
+        <div className="bg-surface border border-border-subtle rounded-[16px] p-8 text-center flex flex-col items-center gap-3">
+            <img
+                src="/images/pasanku_app_icon.png"
+                alt="Ikon Pasanku"
+                width={64}
+                height={65}
+                className="w-16 h-16 rounded-[12px] object-contain"
+            />
+            <div className="space-y-1 max-w-md">
+                <h2 className="font-display text-lg font-bold text-ink">{title}</h2>
+                <p className="text-sm text-ink-soft leading-relaxed">{description}</p>
+            </div>
+            {actionLabel && (actionHref || onAction) && (
+                <div className="pt-2">
+                    <TactileButton variant="brand" href={actionHref} onClick={onAction}>
+                        {actionLabel}
+                    </TactileButton>
+                </div>
+            )}
+        </div>
+    );
+}
+```
+
+**Penjelasan Kode — `resources/js/Components/UI/EmptyState.jsx`**
+- **Fungsi & Tujuan:** Menyediakan tampilan kondisi kosong yang konsisten saat daftar unit kurikulum atau daftar aktivitas pelajaran belum tersedia.
+- **Penjelasan Kode:** Menampilkan ikon aplikasi `/images/pasanku_app_icon.png`, judul `title`, deskripsi `description`, serta tombol `TactileButton` opsional ketika `actionLabel` dan `actionHref`/`onAction` diberikan.
+- **Breakdown Query & Skema/Transaksi:** Komponen UI murni; menggunakan kembali `TactileButton` dari Modul 01.
+
+#### 4. `resources/js/Layouts/AppLayout.jsx` `[BARU]` *(v1)*
+
+```jsx
+import React from 'react';
+import { Link, router, usePage } from '@inertiajs/react';
+import { BookOpen, LogOut, CheckCircle2, AlertCircle } from 'lucide-react';
+
+const LEARNER_NAV_ITEMS = [
+    { label: 'Belajar', href: '/learner', match: '/learner', exact: true, Icon: BookOpen },
+];
+
+const ROLE_LABELS = {
+    learner: 'Pelajar',
+    validator: 'Validator',
+    admin: 'Admin',
+};
+
+function isRouteActive(url, item) {
+    const cleanUrl = url.split('?')[0];
+    if (item.exact) {
+        return cleanUrl === item.match;
+    }
+    const prefixes = item.matches || [item.match];
+    return prefixes.some((prefix) => cleanUrl === prefix || cleanUrl.startsWith(prefix + '/'));
+}
+
+export default function AppLayout({ children, rightRail = null }) {
+    const { url, props } = usePage();
+    const user = props.auth?.user;
+    const flash = props.flash || {};
+    const role = user?.role || 'learner';
+
+    const handleLogout = () => {
+        router.post('/logout');
+    };
+
+    return (
+        <div className="min-h-screen bg-canvas text-ink flex flex-col md:flex-row">
+            {/* Tablet & Desktop Left Sidebar */}
+            <aside
+                aria-label="Navigasi utama"
+                className="hidden md:flex md:flex-col md:w-56 lg:w-[248px] shrink-0 bg-surface border-r border-border-subtle sticky top-0 h-screen"
+            >
+                <div className="h-16 px-5 flex items-center gap-2.5 border-b border-border-subtle">
+                    <Link href="/learner" className="flex items-center gap-2.5 min-h-11">
+                        <img
+                            src="/images/pasanku_app_icon.png"
+                            alt="Ikon Pasanku"
+                            width={34}
+                            height={35}
+                            className="w-8 h-8 rounded-[8px] object-contain"
+                        />
+                        <span className="font-display font-bold text-xl text-ink">PASANKU</span>
+                    </Link>
+                </div>
+
+                <div className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+                    <p className="px-3 pb-2 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-soft">
+                        BELAJAR PASAN
+                    </p>
+                    {LEARNER_NAV_ITEMS.map((item) => {
+                        const active = isRouteActive(url, item);
+                        const Icon = item.Icon;
+                        return (
+                            <Link
+                                key={item.href}
+                                href={item.href}
+                                aria-current={active ? 'page' : undefined}
+                                className={`flex items-center gap-3 min-h-12 px-3 rounded-[12px] text-[15px] transition-colors ${
+                                    active
+                                        ? 'bg-surface-highlight text-brand font-bold border border-border-subtle'
+                                        : 'text-ink-soft font-medium hover:bg-surface-soft hover:text-ink'
+                                }`}
+                            >
+                                <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                                <span>{item.label}</span>
+                            </Link>
+                        );
+                    })}
+                </div>
+
+                <div className="p-3 border-t border-border-subtle space-y-2">
+                    <div className="px-3 py-2 rounded-[12px] bg-surface-soft border border-border-subtle">
+                        <p className="text-sm font-semibold text-ink truncate">{user?.full_name}</p>
+                        <span className="text-xs uppercase font-semibold text-ink-soft">
+                            {ROLE_LABELS[role] ?? role}
+                        </span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="w-full flex items-center gap-3 min-h-11 px-3 rounded-[12px] text-sm font-semibold text-ink-soft hover:bg-brand-tint hover:text-brand"
+                    >
+                        <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Keluar</span>
+                    </button>
+                </div>
+            </aside>
+
+            {/* Right Area (Mobile Top Bar + Main Content + Bottom Nav) */}
+            <div className="flex-1 flex flex-col min-w-0">
+                {/* Mobile Top Bar (< 768px) */}
+                <header className="md:hidden sticky top-0 z-20 h-14 px-4 bg-surface border-b border-border-subtle shadow-focal flex items-center justify-between gap-2">
+                    <Link href="/learner" className="flex items-center gap-2 min-h-11">
+                        <img
+                            src="/images/pasanku_app_icon.png"
+                            alt="Ikon Pasanku"
+                            width={30}
+                            height={31}
+                            className="w-7 h-7 rounded-[8px] object-contain"
+                        />
+                        <span className="font-display font-bold text-lg text-ink">PASANKU</span>
+                    </Link>
+
+                    <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="inline-flex items-center gap-1 min-h-11 px-2.5 rounded-[12px] text-xs font-semibold text-brand hover:bg-brand-tint"
+                    >
+                        <LogOut className="w-4 h-4" aria-hidden="true" />
+                        <span>Keluar</span>
+                    </button>
+                </header>
+
+                {/* Main Content Container */}
+                <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 md:px-7 py-5 md:py-7 pb-24 md:pb-8">
+                    {(flash.success || flash.error) && (
+                        <div className={`mb-5 space-y-2 ${rightRail ? 'max-w-[896px]' : 'max-w-[1120px] mx-auto'}`}>
+                            {flash.success && (
+                                <div
+                                    role="status"
+                                    className="flex items-center gap-2.5 px-4 py-3 rounded-[12px] bg-success-tint border border-success text-success text-sm font-semibold"
+                                >
+                                    <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
+                                    <span>{flash.success}</span>
+                                </div>
+                            )}
+                            {flash.error && (
+                                <div
+                                    role="alert"
+                                    className="flex items-center gap-2.5 px-4 py-3 rounded-[12px] bg-brand-tint border border-brand text-brand text-sm font-semibold"
+                                >
+                                    <AlertCircle className="w-5 h-5 shrink-0" aria-hidden="true" />
+                                    <span>{flash.error}</span>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {rightRail ? (
+                        <div className="flex flex-col xl:flex-row gap-6 items-start">
+                            <div className="w-full max-w-[896px] min-w-0 flex-1">{children}</div>
+                            <aside className="w-full xl:w-[360px] shrink-0 space-y-4">
+                                {rightRail}
+                            </aside>
+                        </div>
+                    ) : (
+                        <div className="w-full max-w-[1120px] mx-auto min-w-0">{children}</div>
+                    )}
+                </main>
+            </div>
+
+            {/* Mobile Bottom Navigation */}
+            <nav
+                aria-label="Navigasi bawah"
+                className="md:hidden fixed bottom-0 inset-x-0 z-30 h-[68px] bg-surface border-t border-border-subtle shadow-focal grid grid-cols-1"
+            >
+                {LEARNER_NAV_ITEMS.map((item) => {
+                    const active = isRouteActive(url, item);
+                    const Icon = item.Icon;
+                    return (
+                        <Link
+                            key={item.href}
+                            href={item.href}
+                            aria-current={active ? 'page' : undefined}
+                            className={`flex flex-col items-center justify-center gap-1 min-h-11 px-1 text-[11px] leading-tight ${
+                                active ? 'text-brand font-bold bg-surface-highlight' : 'text-ink-soft font-medium'
+                            }`}
+                        >
+                            <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                            <span className="truncate max-w-full">{item.label}</span>
+                        </Link>
+                    );
+                })}
+            </nav>
+        </div>
+    );
+}
+```
+
+**Penjelasan Kode — `resources/js/Layouts/AppLayout.jsx` (v1)**
+- **Fungsi & Tujuan:** Menyediakan kerangka halaman utama Pelajar yang responsif (sidebar kiri di desktop/tablet, header & bilah navigasi bawah di ponsel, serta slot `rightRail` dan banner flash global).
+- **Penjelasan Kode:**
+  - Sesuai **Increment 1C**, `LEARNER_NAV_ITEMS` sengaja hanya memuat tautan `Belajar` (`/learner`) tanpa tautan `Kamus` atau `Profil` agar tidak ada menu yang mengarah ke `404` sebelum modulnya dibangun; kartu profil sidebar juga belum menampilkan *pill* `total_xp`, serta konfigurasi menu Admin/Validator dan banner Mode Pratinjau baru ditambahkan pada increment selanjutnya.
+  - `handleLogout()` memicu `router.post('/logout')` sesuai rute `POST /logout` Laravel.
+- **Breakdown Query & Skema/Transaksi:** Membaca shared props Inertia (`auth.user` dan `flash`) yang dibagikan oleh `HandleInertiaRequests` tanpa query tambahan.
+
+#### 5. `resources/js/Layouts/FocusLayout.jsx` `[BARU]`
+
+```jsx
+import React from 'react';
+import { Link } from '@inertiajs/react';
+import { X, Eye } from 'lucide-react';
+import ProgressBar from '../Components/UI/ProgressBar';
+
+export default function FocusLayout({
+    children,
+    closeHref = '/learner',
+    progressValue = 0,
+    progressMax = 100,
+    progressTone = 'success',
+    progressLabel = '',
+    isPreview = false,
+}) {
+    return (
+        <div className="min-h-screen bg-canvas text-ink flex flex-col">
+            {isPreview && (
+                <div
+                    role="region"
+                    aria-label="Mode Pratinjau"
+                    className="sticky top-0 z-30 bg-accent-tint border-b-2 border-accent-border px-4 py-2"
+                >
+                    <div className="max-w-[960px] mx-auto flex items-center justify-between gap-3">
+                        <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-ink">
+                            <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            Mode Pratinjau: progres tidak disimpan
+                        </span>
+                        <Link
+                            href="/preview"
+                            className="inline-flex items-center min-h-11 px-3 rounded-[12px] bg-surface border border-accent-border text-xs font-bold text-ink"
+                        >
+                            Kembali ke Pratinjau
+                        </Link>
+                    </div>
+                </div>
+            )}
+
+            <header className="sticky top-0 z-20 bg-surface border-b border-border-subtle shadow-focal">
+                <div className="max-w-[960px] mx-auto px-4 py-3 flex items-center gap-3 sm:gap-4">
+                    <Link
+                        href={closeHref}
+                        aria-label="Tutup sesi belajar"
+                        className="inline-flex items-center justify-center w-11 h-11 rounded-[12px] border border-border-control bg-surface text-ink hover:bg-surface-soft shrink-0"
+                    >
+                        <X className="w-5 h-5" aria-hidden="true" />
+                    </Link>
+
+                    <div className="flex-1 min-w-0">
+                        <ProgressBar
+                            value={progressValue}
+                            max={progressMax}
+                            tone={progressTone}
+                            label={progressLabel || 'Progres sesi'}
+                        />
+                    </div>
+
+                    {progressLabel && (
+                        <span className="text-xs sm:text-sm font-bold text-ink-soft whitespace-nowrap shrink-0">
+                            {progressLabel}
+                        </span>
+                    )}
+                </div>
+            </header>
+
+            <main className="flex-1 w-full max-w-[960px] mx-auto px-4 py-6 sm:py-8">
+                {children}
+            </main>
+        </div>
+    );
+}
+```
+
+**Penjelasan Kode — `resources/js/Layouts/FocusLayout.jsx`**
+- **Fungsi & Tujuan:** Menyediakan bingkai belajar terfokus tanpa sidebar maupun bilah navigasi bawah saat Pelajar mengerjakan langkah materi dan soal latihan.
+- **Penjelasan Kode:** Menampilkan tombol tutup `X` berdimensi `44x44px` (`w-11 h-11`) ke `closeHref`, `<ProgressBar />` di tengah header, label progres opsional di kanan, serta wadah konten terpusat `max-w-[960px]`. Prop `isPreview` sudah disiapkan langsung di layout agar `FocusLayout` tidak perlu diedit ulang saat Mode Pratinjau dibangun di Increment 3.
+- **Breakdown Query & Skema/Transaksi:** Komponen layout statis di browser; tidak berinteraksi dengan database.
+
+---
+
+## Task 3.2: `LearningService` v1 (Mode Reguler) `[BARU]`
+
+### Tujuan dan Konsep
+
+Seluruh aturan bisnis ketika Pelajar membuka, menjawab soal, dan mengakhiri sebuah pelajaran dipusatkan di `App\Services\LearningService`. Pada versi awal (`v1`) ini:
+
+1. **Hanya menyuntikkan `ScoringService`:** `GamificationService` dan logika remedial belum diaktifkan.
+2. **`startOrResumeAttempt(Profile $profile, Lesson $lesson): LessonAttempt`:** Mencari `LessonAttempt` yang masih `AttemptStatus::InProgress` untuk `(user_id, lesson_id)`. Jika belum ada, membuat baris baru di dalam `DB::transaction()` tanpa kolom `attempt_type` atau `remedial_assignment_id` (sesuai migrasi v1).
+3. **`completeActivity(Profile $profile, Lesson $lesson, LessonActivity $activity, LessonAttempt $attempt): void`:** Memperbarui atau membuat baris `LessonActivityProgress` dengan kunci `(user_id, lesson_id, activity_id)` saja.
+4. **`submitResponse(...)` & `finishAttempt(...)`:** Menilai setiap soal di server lewat `ScoringService`, memastikan seluruh aktivitas materi wajib (`is_required`) selesai dan seluruh soal latihan terjawab, menghitung skor akhir, menentukan kelulusan (`>= 75.0`), mencatat `LearnerLessonProgress` (`best_score = max(...)`), serta mengembalikan `xp_awarded => 0` dan `new_badges => []`.
+
+### Berkas yang Dibuat atau Diubah
+
+- `app/Services/LearningService.php` `[BARU]` *(v1)*
+
+### Langkah dan Kode Lengkap
+
+#### 1. `app/Services/LearningService.php` `[BARU]` *(v1)*
 
 ```php
 <?php
@@ -47,14 +520,16 @@ use Illuminate\Validation\ValidationException;
 
 class LearningService
 {
-    public function __construct(private ScoringService $scoringService) {}
+    public function __construct(
+        private ScoringService $scoringService,
+    ) {
+    }
 
     public function startOrResumeAttempt(Profile $profile, Lesson $lesson): LessonAttempt
     {
         return DB::transaction(function () use ($profile, $lesson) {
             $existing = LessonAttempt::where('user_id', $profile->id)
                 ->where('lesson_id', $lesson->id)
-                ->where('attempt_type', 'regular')
                 ->where('status', AttemptStatus::InProgress)
                 ->first();
 
@@ -69,8 +544,6 @@ class LearningService
             return LessonAttempt::create([
                 'user_id' => $profile->id,
                 'lesson_id' => $lesson->id,
-                'attempt_type' => 'regular',
-                'remedial_assignment_id' => null,
                 'attempt_number' => $nextAttemptNumber,
                 'status' => AttemptStatus::InProgress,
                 'content_version' => $lesson->content_version,
@@ -90,8 +563,6 @@ class LearningService
                 'user_id' => $profile->id,
                 'lesson_id' => $lesson->id,
                 'activity_id' => $activity->id,
-                'progress_type' => $attempt->attempt_type,
-                'remedial_assignment_id' => $attempt->remedial_assignment_id,
             ],
             [
                 'status' => 'completed',
@@ -155,8 +626,6 @@ class LearningService
 
             $completedActivityIds = LessonActivityProgress::where('user_id', $profile->id)
                 ->where('lesson_id', $lesson->id)
-                ->where('progress_type', $attempt->attempt_type)
-                ->where('remedial_assignment_id', $attempt->remedial_assignment_id)
                 ->where('status', 'completed')
                 ->pluck('activity_id');
 
@@ -195,7 +664,7 @@ class LearningService
                 'completed_at' => now(),
             ]);
 
-            if ($passed && $attempt->attempt_type === 'regular') {
+            if ($passed) {
                 $existingProgress = LearnerLessonProgress::where('user_id', $profile->id)
                     ->where('lesson_id', $lesson->id)
                     ->first();
@@ -220,7 +689,6 @@ class LearningService
 
             $reviewItems = $allQuestions->map(function (LessonQuestion $q) use ($responses) {
                 $resp = $responses->get($q->id);
-
                 return [
                     'question_id' => $q->id,
                     'question_text' => $q->question_text,
@@ -244,58 +712,50 @@ class LearningService
 ```
 
 **Penjelasan Kode — `app/Services/LearningService.php` (v1)**
-- **Fungsi & Tujuan:** Menjadi layanan inti untuk siklus pengerjaan pelajaran mode reguler oleh Pelajar: memulai/melanjutkan percobaan, mencatat penyelesaian aktivitas, menilai jawaban per soal di server, serta menutup percobaan dan mencatat kelulusan ke `learner_lesson_progress` secara atomik.
+- **Fungsi & Tujuan:** Mengelola siklus hidup percobaan belajar reguler Pelajar secara atomik di sisi server (memulai/melanjutkan sesi, menandai aktivitas selesai, menilai jawaban per soal, dan mengesahkan kelulusan ≥ 75).
 - **Penjelasan Kode:**
-  - `__construct(private ScoringService $scoringService)`: Pada v1 hanya menyuntikkan `ScoringService` (integrasi `GamificationService` dan `RemedialAssignment` ditambahkan pada Modul 06 dan Modul 07).
-  - `startOrResumeAttempt(Profile $profile, Lesson $lesson): LessonAttempt`: Mencari percobaan `AttemptStatus::InProgress` dengan `'attempt_type' => 'regular'`. Jika belum ada, membuat `LessonAttempt` baru dengan `attempt_number` berurutan, `'remedial_assignment_id' => null`, dan `content_version` pelajaran saat itu.
-  - `completeActivity(Profile $profile, Lesson $lesson, LessonActivity $activity, LessonAttempt $attempt): void`: Menandai aktivitas selesai pada `LessonActivityProgress` dengan menyertakan `'progress_type' => $attempt->attempt_type` dan `'remedial_assignment_id' => $attempt->remedial_assignment_id`.
-  - `submitResponse(LessonAttempt $attempt, LessonQuestion $question, array $responseData): array`:
-    1. Menolak pengiriman jika `$attempt->status !== AttemptStatus::InProgress` melalui `ValidationException`.
-    2. Menilai jawaban di server lewat `$this->scoringService->gradeQuestion($question, $responseData)` (hanya di sini `answerKey` dimuat di server).
-    3. Menyimpan jawaban ke `LessonResponse`, lalu otomatis memanggil `completeActivity()` apabila seluruh soal dalam aktivitas tersebut sudah terjawab.
-    4. Mengembalikan umpan balik (`is_correct`, `earned_points`, `max_points`, `explanation`) yang baru aman dikirim setelah Pelajar menjawab.
-  - `finishAttempt(LessonAttempt $attempt): array`:
-    1. Memverifikasi bahwa seluruh aktivitas bertipe `ActivityType::Material` dengan `is_required = true` telah diselesaikan, dan seluruh soal aktivitas `ActivityType::Exercise` telah dijawab.
-    2. Menghitung skor akhir dengan `ScoringService::calculatePercentage()` (atau `100.0` bila pelajaran tidak memiliki soal), lalu mengecek ambang lulus domain `$passed = $score >= 75.0`.
-    3. Memperbarui `LessonAttempt` (`score`, `status`, `completed_at`).
-    4. Jika lulus dan mode reguler: memperbarui `LearnerLessonProgress` dengan `best_score = max(...)`, mencatat `completed_content_version`, dan mempertahankan `completed_at` pertama kali lulus.
-    5. Mengembalikan array hasil dengan `'xp_awarded' => 0` dan `'new_badges' => []` bersama `review_items` pembahasan soal (pada Modul 07 nilai XP dan badge baru akan diisi oleh `GamificationService`).
-- **Breakdown Query & Transaksi:**
-  - `DB::transaction(...)` pada `startOrResumeAttempt()`: Membungkus pengecekan `LessonAttempt::where(...)->first()`, perhitungan `max('attempt_number') + 1`, dan `LessonAttempt::create([...])` agar nomor urut percobaan selalu konsisten.
-  - `LessonActivityProgress::updateOrCreate([...], ['status' => 'completed', 'completed_at' => now()])` pada `completeActivity()`: Bersifat idempoten saat tombol "Tandai Selesai" ditekan ulang.
-  - `DB::transaction(...)` pada `submitResponse()`: Membungkus `LessonResponse::updateOrCreate(...)` bersama dua query hitungan soal aktivitas (`$activity->questions()->count()` dan `LessonResponse::where(...)->whereIn(...)->count()`).
-  - `DB::transaction(...)` pada `finishAttempt()`: Membungkus `$attempt->lesson()->with(['activities.questions'])->firstOrFail()`, `LessonActivityProgress::where(...)->pluck('activity_id')`, `LessonResponse::where('attempt_id', $attempt->id)->get()->keyBy('question_id')`, `$attempt->update([...])`, dan `LearnerLessonProgress::updateOrCreate([...])` secara atomik.
+  - `startOrResumeAttempt(Profile $profile, Lesson $lesson)`: Mengembalikan sesi `AttemptStatus::InProgress` yang masih terbuka jika ada, atau membuat `LessonAttempt` baru dengan `attempt_number` berurutan. Tidak menyentuh kolom `attempt_type` maupun `remedial_assignment_id` karena belum ada pada migrasi v1.
+  - `completeActivity(...)`: Memanggil `LessonActivityProgress::updateOrCreate` dengan kunci `(user_id, lesson_id, activity_id)` agar penandaan ulang tidak pernah menggandakan baris progres.
+  - `submitResponse(...)`: Menolak percobaan yang sudah selesai (`ValidationException`), menilai jawaban via `ScoringService::gradeQuestion()`, menyimpan ke `lesson_responses`, lalu menandai aktivitas latihan selesai otomatis begitu seluruh soal di aktivitas itu terjawab.
+  - `finishAttempt(...)`: Memverifikasi seluruh materi wajib (`is_required = true`) dan seluruh soal latihan sudah terisi, menghitung persentase skor dengan ambang lulus `75.0`, serta memperbarui `LearnerLessonProgress` (`best_score` tidak pernah turun). Nilai kembalian menyertakan `'xp_awarded' => 0` dan `'new_badges' => []` sebagai placeholder kompatibel hingga `GamificationService` diintegrasikan di Modul 05.
+- **Breakdown Query & Skema/Transaksi:**
+  - `startOrResumeAttempt`, `submitResponse`, dan `finishAttempt` masing-masing dibungkus `DB::transaction(...)` sehingga pembaruan `lesson_attempts`, `lesson_responses`, `lesson_activity_progress`, dan `learner_lesson_progress` bersifat atomik (tidak pernah tercatat lulus tanpa pembaruan `learner_lesson_progress`, atau sebaliknya).
 
 ### Checkpoint Verifikasi
 
-Pastikan tidak ada error sintaks PHP pada layanan baru:
+Pastikan sintaks `LearningService.php` bersih sebelum melanjutkan ke controller dan halaman React:
 
 ```powershell
 php -l app/Services/LearningService.php
 ```
 
-**Penjelasan Kode — Verifikasi `LearningService`**
-- **Fungsi & Tujuan:** Memeriksa validitas sintaks PHP berkas `app/Services/LearningService.php` sebelum dipakai oleh controller.
-- **Penjelasan Kode:** Perintah `php -l` melakukan *linting* tanpa mengeksekusi kode.
+**Penjelasan Kode — Verifikasi `LearningService.php`**
+- **Fungsi & Tujuan:** Memastikan tidak ada kesalahan sintaks PHP pada layanan pembelajaran inti v1.
+- **Penjelasan Kode:** `php -l` memeriksa berkas secara statis.
+- **Breakdown Query & Skema/Transaksi:** Tidak mengeksekusi query DB.
 
 ---
 
-## Task 5.2: Membangun Halaman Jalur Belajar Zig-Zag (`LearningPath`) v1
+## Task 3.3: `LearningPathController` v1 & `LearningPath.jsx` v1 `[BARU]`
 
 ### Tujuan dan Konsep
 
-Halaman `/learner` (`LearningPath`) adalah beranda pelajar yang menampilkan seluruh bagian berstatus `published` beserta simpul pelajaran dalam tata letak vertikal zig-zag. Setiap simpul pelajaran memiliki empat kemungkinan status (`completed`, `active`, `unpublished`, `locked`) yang dihitung sepenuhnya di server oleh `LearningPathController` dan `AccessControlService`.
+`LearningPathController` v1 menyiapkan data jalur belajar untuk halaman `/learner`:
+- Hanya menyuntikkan `AccessControlService` (belum menyuntikkan `GamificationService`).
+- Hanya memuat unit berstatus `ContentStatus::Published` beserta daftar `lessons` terurut.
+- Memetakan setiap simpul pelajaran ke empat status visual (`completed`, `active`, `unpublished`, `locked`) dengan memeriksa `completed_content_version === content_version`.
+- Mengirim `'quiz' => null`, `'active_remedials' => []`, serta `'summary' => ['completed_lessons' => ..., 'total_lessons' => ...]` agar struktur props sudah serasi ketika Kuis Bagian dan Gamifikasi ditambahkan pada modul berikutnya.
 
-Pelajaran yang belum berstatus `published` tidak diizinkan dibuka oleh pelajar, tetapi tetap ditampilkan sebagai simpul abu-abu berikon jam dengan keterangan `Segera hadir (dalam validasi)` agar struktur 5 pelajaran per bagian tetap konsisten. Pada versi `v1` ini, panel kanan (`rightRail`) menampilkan kartu **Progres Kurikulum**, sementara kartu Level/XP, tombol Kamus, `QuizNode`, dan kartu Rekomendasi Remedial akan ditambahkan secara bertahap di Modul 06 dan Modul 07.
+Di sisi antarmuka, `LearningPath.jsx` v1 merender banner tiap Bagian, simpul zig-zag `LessonNode`, serta kartu `Progres Kurikulum` di `rightRail` (tanpa kartu Level/XP, tombol Kamus, `QuizNode`, maupun kartu Remedial).
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Http/Controllers/Learner/LearningPathController.php` `[BARU]`
-- `resources/js/Pages/Learner/LearningPath.jsx` `[BARU]`
+- `app/Http/Controllers/Learner/LearningPathController.php` `[BARU]` *(v1)*
+- `resources/js/Pages/Learner/LearningPath.jsx` `[BARU]` *(v1)*
 
 ### Langkah dan Kode Lengkap
 
-1. Buat berkas `app/Http/Controllers/Learner/LearningPathController.php` dengan isi lengkap berikut:
+#### 1. `app/Http/Controllers/Learner/LearningPathController.php` `[BARU]` *(v1)*
 
 ```php
 <?php
@@ -409,19 +869,16 @@ class LearningPathController extends Controller
 ```
 
 **Penjelasan Kode — `app/Http/Controllers/Learner/LearningPathController.php` (v1)**
-- **Fungsi & Tujuan:** Menjadi controller tipis untuk halaman beranda Pelajar (`/learner`), menyusun status setiap unit, simpul pelajaran, dan ringkasan progres kurikulum sebelum dirender oleh `Learner/LearningPath`.
+- **Fungsi & Tujuan:** Mengumpulkan peta bagian, status simpul pelajaran, dan ringkasan progres kurikulum Pelajar untuk halaman `/learner`.
 - **Penjelasan Kode:**
-  - `__construct(private AccessControlService $accessControlService)`: Pada v1 hanya menyuntikkan `AccessControlService`.
-  - `index(Request $request): Response`:
-    1. Mengambil seluruh unit `ContentStatus::Published` beserta relasi `lessons` terurut, serta daftar progres pelajaran yang sudah lulus (`$completedProgress`).
-    2. Untuk setiap unit, memetakan setiap pelajaran menjadi salah satu dari 4 `node_status`: `unpublished` (belum terbit), `completed` (terbit & `completed_content_version === content_version`), `active` (unit terbuka & lolos `isLessonUnlocked()`), atau `locked`. Pengecekan `completed_content_version` mencegah kelulusan lama dianggap sah apabila Admin menerbitkan revisi pelajaran.
-    3. Mengirim `'quiz' => null` dan `'active_remedials' => []` sebagai bentuk payload awal sebelum fitur Kuis Bagian & Remedial ditambahkan di Modul 06, serta `summary` berisi `completed_lessons` dan `total_lessons` (hanya menghitung pelajaran `published`).
-- **Breakdown Query & Transaksi:**
-  - `Unit::with(['lessons' => fn ($q) => $q->orderBy('order_number')])->where('status', ContentStatus::Published)->orderBy('order_number')->get()`: Hanya memuat unit berstatus `published` sesuai aturan domain bahwa konten belum terbit tidak tampil ke Pelajar, sekaligus eager-load `lessons` terurut untuk mencegah N+1 query.
-  - `LearnerLessonProgress::where('user_id', $profile->id)->where('status', 'completed')->get()->keyBy('lesson_id')`: Memuat seluruh progres selesai dalam satu query lalu mengindeksnya berdasarkan `lesson_id` untuk lookup cepat di memori.
-  - Controller ini bersifat baca-saja (*read-only*) tanpa mutasi DB maupun `DB::transaction()`, dan sama sekali tidak memuat relasi `questions` maupun `answerKey`.
+  - Controller tetap tipis (*thin controller*) karena aturan pembukaan unit dan urutan pelajaran didelegasikan ke `AccessControlService`.
+  - Pelajaran yang masih `draft` tetap ditampilkan sebagai simpul non-interaktif `unpublished` (*Segera hadir*) agar pelajar melihat struktur jalur belajar tanpa bisa membukanya; pelajaran yang sudah lulus di versi sebelumnya otomatis dicek terhadap `$lesson->content_version`.
+  - Mengirim `'quiz' => null` dan `'active_remedials' => []` sebagai kontrak awal sebelum modul kuis bagian dan remedial ditambahkan.
+- **Breakdown Query & Skema/Transaksi:**
+  - `Unit::with(['lessons' => ...])->where('status', ContentStatus::Published)`: Eager-load semua unit terbit beserta pelajarannya dalam 2 query tanpa N+1, sekaligus menyaring unit yang belum terbit.
+  - `LearnerLessonProgress::where('user_id', $profile->id)->where('status', 'completed')->get()->keyBy('lesson_id')`: Mengambil seluruh kelulusan Pelajar dalam satu query dan mengindeksnya di memori.
 
-2. Buat berkas `resources/js/Pages/Learner/LearningPath.jsx` dengan isi lengkap berikut:
+#### 2. `resources/js/Pages/Learner/LearningPath.jsx` `[BARU]` *(v1)*
 
 ```jsx
 import React from 'react';
@@ -600,22 +1057,16 @@ export default function LearningPath({ units, summary }) {
 ```
 
 **Penjelasan Kode — `resources/js/Pages/Learner/LearningPath.jsx` (v1)**
-- **Fungsi & Tujuan:** Merender beranda jalur belajar vertikal zig-zag untuk Pelajar lengkap dengan banner per bagian, simpul pelajaran, dan panel kanan (`rightRail`) berisi kartu Progres Kurikulum.
+- **Fungsi & Tujuan:** Menampilkan jalur belajar zig-zag Bahasa Pasan bagi Pelajar dengan status visual jelas pada setiap simpul pelajaran dan panel progres kurikulum.
 - **Penjelasan Kode:**
-  - `ZIGZAG_OFFSETS`: Array kelas offset responsif (`translate-x-0`, `sm:translate-x-10`, `sm:-translate-x-8`, `sm:translate-x-8`, `translate-x-0`) berprefix `sm:` agar pada layar ponsel sempit seluruh simpul tetap lurus di tengah tanpa *horizontal overflow*.
-  - Sub-komponen `LessonNode({ unitOrder, lesson, index })`: Merender lingkaran simpul sesuai `lesson.node_status`:
-    - `completed`: `<Link>` menuju `/learner/lessons/${lesson.id}` dengan kelas `tactile-success` dan ikon `Check`.
-    - `active`: Badge teks `MULAI` + `<Link>` berukuran `84x84px` (`tactile-accent`, ikon `Play` berwarna `text-ink`).
-    - `unpublished`: Elemen non-interaktif bergaris putus-putus dengan ikon `Clock` dan teks `Segera hadir (dalam validasi)`.
-    - `locked`: Elemen non-interaktif `tactile-locked` dengan ikon `Lock`.
-  - Komponen utama `LearningPath({ units, summary })`:
-    - Membangun `rightRail` berisi kartu `Progres Kurikulum` (`ProgressBar` tone `success`). Kartu Level/XP, tombol Kamus, `QuizNode`, dan kartu Rekomendasi Remedial baru ditambahkan pada Modul 06 dan Modul 07.
-    - Menampilkan `<EmptyState />` bila `units.length === 0`, atau merender daftar `<section>` tiap unit berisi banner `tactile-brand` dan daftar simpul pelajaran zig-zag.
-  - **Aksesibilitas:** Status tidak hanya mengandalkan warna (memadukan warna, ikon berbeda, teks label, dan `aria-label` deskriptif pada setiap simpul), teks di atas `--color-accent` memakai `text-ink`, dan seluruh simpul interaktif memenuhi target sentuh ≥ 44px (`72px` hingga `84px`).
+  - `ZIGZAG_OFFSETS` memakai prefix `sm:` agar pada layar mobile seluruh simpul tetap terpusat tanpa *horizontal scroll*.
+  - `LessonNode` merender lingkaran interaktif `<Link>` berukuran `84px` (`tactile-accent`, teks `text-ink` di atas `--color-accent`) untuk pelajaran aktif (`MULAI`), `72px` (`tactile-success`) untuk pelajaran selesai, atau elemen statis untuk status `unpublished` dan `locked`.
+  - `rightRail` pada v1 hanya berisi kartu **Progres Kurikulum** (`ProgressBar` tone `success`).
+- **Breakdown Query & Skema/Transaksi:** Komponen UI murni yang merender props `units` dan `summary` dari `LearningPathController`.
 
 ### Checkpoint Verifikasi
 
-Periksa sintaks controller dan pastikan build Vite berhasil memproses halaman `LearningPath.jsx`:
+Periksa sintaks `LearningPathController.php` dan uji kompilasi Vite sementara:
 
 ```powershell
 php -l app/Http/Controllers/Learner/LearningPathController.php
@@ -623,29 +1074,30 @@ npm run build
 ```
 
 **Penjelasan Kode — Verifikasi `LearningPath`**
-- **Fungsi & Tujuan:** Memastikan `LearningPathController.php` bebas error sintaks PHP dan `LearningPath.jsx` terkompilasi tanpa error impor di Vite.
-- **Penjelasan Kode:** `php -l` memeriksa sintaks controller, sementara `npm run build` menguji bundling React/Inertia.
+- **Fungsi & Tujuan:** Memastikan controller bebas kesalahan sintaks PHP dan `LearningPath.jsx` terkompilasi bersama `AppLayout.jsx` v1.
+- **Penjelasan Kode:** `php -l` memeriksa sintaks PHP, dan `npm run build` menjalankan bundler Vite.
+- **Breakdown Query & Skema/Transaksi:** Tidak mengeksekusi query database.
 
 ---
 
-## Task 5.3: Membangun Pemutar Pelajaran Fokus (`LessonPlayer`) Tanpa Membocorkan Kunci Jawaban
+## Task 3.4: `LessonController` v1 & `LessonPlayer.jsx` `[BARU]`
 
 ### Tujuan dan Konsep
 
-Saat pelajar membuka `/learner/lessons/{lesson}`, seluruh antarmuka berpindah ke `FocusLayout` tanpa bilah navigasi agar perhatian terpusat pada satu aktivitas per langkah (`stepIndex`). Controller `LessonController` (v1) mengawal tiga gerbang utama sekaligus:
+`LessonController` (v1) melayani pembukaan pelajaran reguler, penyelesaian aktivitas materi, pengiriman jawaban soal latihan, serta penyelesaian percobaan:
 
-1. **Penegakan status terbit dan urutan akses:** Pelajaran yang belum berstatus `ContentStatus::Published` mengembalikan HTTP `404`. Untuk mode reguler, `AccessControlService::isLessonUnlocked()` memastikan pelajaran sebelumnya sudah lulus (jika belum, mengembalikan HTTP `403`). *(Cabang mode remedial ditambahkan di Modul 06).*
-2. **Proyeksi kolom eksplisit anti-bocor kunci jawaban:** Saat memuat soal latihan (`activities.questions`), controller hanya memilih kolom aman (`id`, `activity_id`, `question_type`, `question_text`, `question_data`, `points`, `order_number`), **tidak** menyertakan kolom `explanation` sebelum dijawab, dan **dilarang** melakukan *eager-load* relasi `answerKey`. Dengan demikian, baik atribut `data-page` pada HTML awal maupun respons JSON Inertia tidak pernah memuat kunci jawaban.
-3. **Alur bertahap di `LessonPlayer.jsx`:** Aktivitas materi menampilkan teks penjelasan, catatan, kosakata kunci, serta contoh kalimat, lalu ditandai selesai lewat `POST /learner/lessons/{lesson}/activities/{activity}/complete`. Aktivitas latihan merender komponen soal sesuai jenisnya (`MultipleChoice`, `WordOrder`, `MatchingPairs`, `FillBlank`), mengirim jawaban per soal ke `POST /learner/lessons/{lesson}/responses`, menampilkan umpan balik `flash.lesson_feedback`, dan mengakhiri percobaan lewat `POST /learner/lessons/{lesson}/finish` untuk menampilkan layar hasil (`flash.lesson_result`).
+1. **Penegakan akses di server:** Mengembalikan `404` apabila `$lesson->status !== ContentStatus::Published`, dan mengembalikan `403` apabila `! $this->accessControlService->isLessonUnlocked($profile, $lesson)`.
+2. **Keamanan kunci jawaban mutlak:** Query relasi `activities.questions` **wajib** memakai proyeksi kolom eksplisit `['id', 'activity_id', 'question_type', 'question_text', 'question_data', 'points', 'order_number']`, tanpa `explanation`, dan dilarang keras memanggil `answerKey`.
+3. **Pemutar pelajaran (`LessonPlayer.jsx`):** Menggunakan `FocusLayout`, menavigasi langkah satu per satu (`stepIndex`), mewajibkan penyelesaian materi & seluruh soal latihan, serta menampilkan umpan balik `flash.lesson_feedback` dan layar hasil `flash.lesson_result`.
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Http/Controllers/Learner/LessonController.php` `[BARU]`
+- `app/Http/Controllers/Learner/LessonController.php` `[BARU]` *(v1)*
 - `resources/js/Pages/Learner/LessonPlayer.jsx` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
-1. Buat berkas `app/Http/Controllers/Learner/LessonController.php` dengan isi lengkap berikut:
+#### 1. `app/Http/Controllers/Learner/LessonController.php` `[BARU]` *(v1)*
 
 ```php
 <?php
@@ -683,7 +1135,6 @@ class LessonController extends Controller
         }
 
         $profile = $request->user()->profile;
-        $mode = 'regular';
 
         if (! $this->accessControlService->isLessonUnlocked($profile, $lesson)) {
             abort(403, 'Selesaikan lesson sebelumnya terlebih dahulu.');
@@ -709,8 +1160,6 @@ class LessonController extends Controller
 
         $completedActivityIds = LessonActivityProgress::where('user_id', $profile->id)
             ->where('lesson_id', $lesson->id)
-            ->where('progress_type', 'regular')
-            ->whereNull('remedial_assignment_id')
             ->where('status', 'completed')
             ->pluck('activity_id')
             ->values();
@@ -765,13 +1214,11 @@ class LessonController extends Controller
             'attempt' => [
                 'id' => $attempt->id,
                 'attempt_number' => $attempt->attempt_number,
-                'attempt_type' => $attempt->attempt_type,
-                'remedial_assignment_id' => $attempt->remedial_assignment_id,
             ],
             'activities' => $activitiesPayload,
             'completed_activity_ids' => $completedActivityIds,
             'submitted_responses' => $submittedResponses,
-            'mode' => $mode,
+            'mode' => 'regular',
         ]);
     }
 
@@ -842,23 +1289,15 @@ class LessonController extends Controller
 ```
 
 **Penjelasan Kode — `app/Http/Controllers/Learner/LessonController.php` (v1)**
-- **Fungsi & Tujuan:** Mengatur seluruh endpoint HTTP untuk pemutar pelajaran Pelajar (`/learner/lessons/{lesson}` dan aksi `completeActivity`, `storeResponse`, `finish`), menegakkan gerbang akses mode reguler, serta menjamin kunci jawaban tidak pernah keluar ke browser Pelajar.
+- **Fungsi & Tujuan:** Menjadi pengontrol HTTP tipis untuk pemutaran pelajaran reguler, penyelesaian materi, evaluasi jawaban per soal, dan penuntasan pelajaran.
 - **Penjelasan Kode:**
-  - `show(Request $request, Lesson $lesson): Response`:
-    1. Menolak pelajaran yang belum `ContentStatus::Published` dengan HTTP `404`.
-    2. Menetapkan `$mode = 'regular'` dan memeriksa `AccessControlService::isLessonUnlocked()`; mengembalikan HTTP `403` jika pelajaran sebelumnya belum lulus.
-    3. Memulai atau melanjutkan percobaan melalui `LearningService::startOrResumeAttempt($profile, $lesson)`.
-    4. Memuat aktivitas materi beserta kosakata/contoh dan aktivitas latihan dengan proyeksi kolom eksplisit, lalu memetakan `$activitiesPayload` secara manual ke 6 properti soal aman saja (`id`, `question_type`, `question_text`, `question_data`, `points`, `order_number`)—**tanpa** `answer_key` maupun `explanation`—sebelum dikirim ke `Inertia::render('Learner/LessonPlayer', ...)`. Ini krusial karena Inertia menyisipkan seluruh `props` ke atribut `data-page` pada HTML awal dan payload JSON XHR.
-  - `completeActivity(Request $request, Lesson $lesson, LessonActivity $activity): RedirectResponse`: Memvalidasi `attempt_id` (UUID), memastikan kepemilikan percobaan serta kecocokan `$activity->lesson_id === $lesson->id` (`404` jika tidak cocok), lalu memanggil `LearningService::completeActivity()` dan `return back()`.
-  - `storeResponse(Request $request, Lesson $lesson): RedirectResponse`: Memvalidasi `attempt_id`, `question_id`, dan `response_data` (array), memastikan kepemilikan percobaan dan bahwa soal milik `$lesson`, memanggil `LearningService::submitResponse()` (di sinilah `ScoringService` baru me-load `answerKey` di server), lalu mengembalikan umpan balik lewat flash session `lesson_feedback`.
-  - `finish(Request $request, Lesson $lesson): RedirectResponse`: Memvalidasi `attempt_id`, memverifikasi kepemilikan percobaan, memanggil `LearningService::finishAttempt()`, lalu mengembalikan ringkasan skor, XP, lencana, dan pembahasan lewat flash session `lesson_result`.
-- **Breakdown Query & Transaksi:**
-  - `$lesson->load([... 'activities.questions' => fn ($q) => $q->select(['id', 'activity_id', 'question_type', 'question_text', 'question_data', 'points', 'order_number'])->orderBy('order_number')])`: Query proyeksi kolom eksplisit yang **dilarang** me-load relasi `answerKey` dan sengaja tidak mengambil kolom `explanation` demi aturan keamanan kunci jawaban.
-  - `LessonActivityProgress::where('user_id', $profile->id)->where('lesson_id', $lesson->id)->where('progress_type', 'regular')->whereNull('remedial_assignment_id')->where('status', 'completed')->pluck('activity_id')`: Memuat daftar ID aktivitas selesai untuk mode reguler (`remedial_assignment_id = null`).
-  - `LessonResponse::where('attempt_id', $attempt->id)->get(['question_id', 'response_data', 'is_correct', 'earned_points'])->keyBy('question_id')`: Memulihkan jawaban yang sudah dikirim saat Pelajar melanjutkan percobaan `InProgress`.
-  - `LessonAttempt::where('id', $validated['attempt_id'])->where('user_id', $profile->id)->where('lesson_id', $lesson->id)->firstOrFail()` (di `completeActivity`, `storeResponse`, `finish`) serta `LessonQuestion::where('id', $validated['question_id'])->whereHas('activity', fn ($q) => $q->where('lesson_id', $lesson->id))->firstOrFail()` (di `storeResponse`): Mencegah manipulasi ID lintas pengguna atau lintas pelajaran. Seluruh transaksi `DB::transaction()` dikelola di dalam `LearningService`.
+  - `show()`: Memeriksa status `Published` (`404`) dan `isLessonUnlocked()` (`403`), memulai/melanjutkan `LessonAttempt` melalui `LearningService`, dan memproyeksikan kolom soal secara eksplisit tanpa `explanation` maupun relasi `answerKey`.
+  - `completeActivity()`, `storeResponse()`, dan `finish()`: Memvalidasi UUID kepemilikan `attempt` terhadap `($profile->id, $lesson->id)` serta kepemilikan `$activity` / `$question` terhadap `$lesson->id`, memanggil `LearningService`, lalu mengembalikan `back()` dengan flash `lesson_feedback` atau `lesson_result`.
+- **Breakdown Query & Skema/Transaksi:**
+  - `$lesson->load([... 'activities.questions' => fn ($q) => $q->select(['id', 'activity_id', 'question_type', 'question_text', 'question_data', 'points', 'order_number'])])`: Menjamin kolom `explanation` tidak ikut diselect dan tabel `lesson_question_answer_keys` tidak pernah di-query saat halaman dirender.
+  - `LessonAttempt::where('id', ...)->where('user_id', $profile->id)->where('lesson_id', $lesson->id)->firstOrFail()`: Mencegah IDOR antar-pelajar maupun antar-pelajaran saat mengirimkan jawaban.
 
-2. Buat berkas `resources/js/Pages/Learner/LessonPlayer.jsx` dengan isi lengkap berikut:
+#### 2. `resources/js/Pages/Learner/LessonPlayer.jsx` `[BARU]`
 
 ```jsx
 import React, { useState } from 'react';
@@ -1224,26 +1663,16 @@ export default function LessonPlayer({
 ```
 
 **Penjelasan Kode — `resources/js/Pages/Learner/LessonPlayer.jsx`**
-- **Fungsi & Tujuan:** Menyediakan antarmuka pemutar pelajaran terfokus (`FocusLayout`) satu aktivitas per langkah untuk materi maupun 4 jenis soal latihan, lengkap dengan umpan balik instan per soal dan layar hasil akhir pelajaran.
+- **Fungsi & Tujuan:** Menyediakan antarmuka pemutar pelajaran terfokus (`FocusLayout`) untuk membaca kartu materi, menjawab 4 jenis soal latihan, melihat umpan balik instan per soal, serta melihat hasil skor akhir pelajaran.
 - **Penjelasan Kode:**
-  - **Props & Flash:** Menerima `lesson`, `attempt`, `activities`, `completed_activity_ids`, `submitted_responses`, `mode`, serta membaca `flash.lesson_feedback` dan `flash.lesson_result` dari `usePage().props`. Aman bekerja saat `mode === 'regular'`, `xp_awarded === 0`, dan `new_badges === []` (blok XP dan lencana baru otomatis tersembunyi hingga aktif di Modul 07).
-  - **State Lokal:**
-    - `stepIndex` (`useState(0)`): Indeks aktivitas yang sedang aktif.
-    - `answers` (`useState(() => ...)`): Diinisialisasi dari `submitted_responses` agar jawaban sebelumnya langsung terisi saat sesi dilanjutkan (*resume*).
-    - `submitting` (`useState(false)`): Mengunci tombol aksi selama request Inertia berlangsung untuk mencegah submit ganda.
-  - **Handler:**
-    - `handleCompleteMaterial()`: Mengirim `POST /learner/lessons/${lesson.id}/activities/${current.id}/complete` dengan `preserveScroll: true`, lalu otomatis memajukan `stepIndex` saat sukses.
-    - `handleSubmitQuestion(questionId)`: Mengirim `POST /learner/lessons/${lesson.id}/responses` berisi `attempt_id`, `question_id`, dan `response_data` untuk satu soal.
-    - `handleFinishLesson()`: Mengirim `POST /learner/lessons/${lesson.id}/finish` untuk memicu perhitungan skor akhir dan kelulusan di server.
-  - **Rendering & Kondisi:**
-    - `renderQuestion(q)`: Memilih komponen soal berdasarkan `q.question_type` (`WordOrder`, `MatchingPairs`, `FillBlank`, atau `MultipleChoice`), menampilkan `StatusBadge` jika sudah tersimpan, merender kotak umpan balik `lessonFeedback` (ikon `CheckCircle2`/`AlertCircle`, skor, dan `explanation`), serta tombol **Periksa Jawaban** (`disabled={submitting || !answers[q.id]}`).
-    - `allCurrentQuestionsSubmitted`: Memastikan tombol **Lanjut ke Aktivitas Berikutnya** atau **Selesaikan Pelajaran** baru aktif setelah seluruh soal pada langkah latihan saat ini terkirim ke server.
-    - Tiga cabang tampilan utama di dalam `FocusLayout`: (1) `<EmptyState />` jika `totalSteps === 0`, (2) kartu hasil `lessonResult` (skor `/ 100`, badge kelulusan, `+XP` jika > 0, daftar `new_badges` jika ada, `review_items`, dan tombol **Ulangi Latihan** jika belum lulus), atau (3) tampilan langkah aktif (kartu materi dengan catatan/kosakata/contoh kalimat, atau daftar soal latihan) beserta tombol navigasi **Sebelumnya** dan tombol lanjut/selesai.
-  - **Aksesibilitas:** Memakai `FocusLayout` dengan progress bar dinamis (tone `accent` untuk remedial, `success` untuk reguler), target sentuh `min-h-11`, ikon pendamping status (`CheckCircle2`, `AlertCircle`, `Sparkles`, `BookOpen`, `RotateCcw`), dan kontras `bg-accent text-ink` pada badge XP.
+  - State `answers` diinisialisasi dari `submitted_responses` agar jawaban yang sudah dikirim tetap terisi bila sesi dilanjutkan ulang (*resume*).
+  - `renderQuestion(q)` memilih komponen `WordOrder`, `MatchingPairs`, `FillBlank`, atau `MultipleChoice` berdasarkan `q.question_type`, menampilkan badge status tersimpan (`StatusBadge`), umpan balik `flash.lesson_feedback`, serta tombol **Periksa Jawaban**.
+  - Blok `+XP` (`lessonResult.xp_awarded > 0`) dan daftar lencana baru (`lessonResult.new_badges?.length > 0`) aman tetap di komponen karena hanya dirender ketika nilainya lebih dari nol (aktif di Increment 2).
+- **Breakdown Query & Skema/Transaksi:** Mengirim permintaan Inertia `POST` ke `/activities/{id}/complete`, `/responses`, dan `/finish` yang diproses oleh `LessonController` dan `LearningService` di server.
 
 ### Checkpoint Verifikasi
 
-Periksa sintaks controller dan pastikan build Vite berhasil memproses halaman `LessonPlayer.jsx`:
+Pastikan `LessonController.php` valid dan `LessonPlayer.jsx` terkompilasi tanpa error:
 
 ```powershell
 php -l app/Http/Controllers/Learner/LessonController.php
@@ -1251,34 +1680,32 @@ npm run build
 ```
 
 **Penjelasan Kode — Verifikasi `LessonPlayer`**
-- **Fungsi & Tujuan:** Memastikan `LessonController.php` valid secara sintaks PHP dan `LessonPlayer.jsx` beserta seluruh komponen soal terkompilasi tanpa error di Vite.
-- **Penjelasan Kode:** `php -l` memeriksa sintaks PHP, dan `npm run build` memverifikasi proses bundling produksi frontend.
+- **Fungsi & Tujuan:** Memastikan controller pelajaran bebas kesalahan sintaks dan halaman `LessonPlayer.jsx` berhasil dibundel bersama keempat komponen soalnya.
+- **Penjelasan Kode:** `php -l` melakukan pemeriksaan sintaks PHP, sedangkan `npm run build` mengompilasi JSX dan Tailwind CSS v4.
+- **Breakdown Query & Skema/Transaksi:** Tidak mengeksekusi query database.
 
 ---
 
-## Task 5.4: Memperbarui Flash Middleware, Mendaftarkan Rute Pelajaran Learner, dan Menjalankan `LessonLearningAndSecurityTest` (v1)
+## Task 3.5: Rute, Flash & Verifikasi `LessonLearningAndSecurityTest` v1
 
 ### Tujuan dan Konsep
 
-Agar `LessonPlayer.jsx` dapat membaca umpan balik soal (`lesson_feedback`) dan hasil akhir pelajaran (`lesson_result`) dari `usePage().props.flash`, kita memastikan kedua key flash tersebut terdaftar di `HandleInertiaRequests`. Selanjutnya, kita memperbarui `routes/web.php` untuk mengganti placeholder `/learner` dari Modul 03 dengan `LearningPathController@index` (`learner.home`) serta mendaftarkan keempat rute pemutar pelajaran `LessonController` (`learner.lessons.show`, `learner.lessons.activities.complete`, `learner.lessons.responses.store`, dan `learner.lessons.finish`). Berkat `SectionOneContentSeeder` dari Modul 02, Pelajaran 1.1–1.5 sudah berstatus `published` sehingga Anda dapat langsung membuka dan mengujinya di browser begitu modul ini selesai.
-
-Setelah rute terdaftar, kita menulis fitur test `tests/Feature/LessonLearningAndSecurityTest.php` (v1) untuk memverifikasi kontrak kritis berikut:
-1. Pelajaran berstatus `draft` mengembalikan HTTP `404` saat diakses pelajar.
-2. Atribut `data-page` HTML dan props Inertia di `/learner/lessons/{lesson}` tidak pernah mengandung `answer_key`, `explanation`, maupun string kunci rahasia (`DO_NOT_LEAK`, `correct_option`, `correct_order`).
-3. Percobaan 1 gagal (skor di bawah `75`) menghasilkan `status = failed`.
-4. Percobaan 2 lulus (`>= 75`) menghasilkan `status = passed` serta mencatat `LearnerLessonProgress` berstatus `completed` dengan `best_score = 100.0`.
-
-*(Asersi perolehan `+10 XP` pada kelulusan pertama dan pencegahan duplikasi `+0 XP` pada pengulangan akan ditambahkan ke file test ini pada Modul 07 saat membangun sistem Gamifikasi.)*
+Untuk menghubungkan seluruh alur belajar reguler dari awal hingga akhir:
+1. **`HandleInertiaRequests.php` `[UBAH]`:** Menambahkan kunci flash `lesson_feedback` dan `lesson_result` agar `LessonPlayer.jsx` menerima hasil penilaian per soal dan skor akhir pelajaran.
+2. **`routes/web.php` `[UBAH]`:** Mengganti rute placeholder `/learner` dari Modul 01 dengan `LearningPathController@index` serta mendaftarkan keempat endpoint pemutar pelajaran pada `LessonController`.
+3. **`tests/Feature/LessonLearningAndSecurityTest.php` `[BARU]` (v1):** Menguji secara otomatis kontrak keamanan (pelajaran `draft` mengembalikan `404`; `answer_key`, `explanation`, `DO_NOT_LEAK`, `correct_option`, dan `correct_order` tidak pernah bocor ke props Inertia maupun HTML `data-page`) serta alur gagal (`< 75`) dan lulus (`>= 75` + pencatatan `LearnerLessonProgress`).
 
 ### Berkas yang Dibuat atau Diubah
 
 - `app/Http/Middleware/HandleInertiaRequests.php` `[UBAH]`
 - `routes/web.php` `[UBAH]`
-- `tests/Feature/LessonLearningAndSecurityTest.php` `[BARU]`
+- `tests/Feature/LessonLearningAndSecurityTest.php` `[BARU]` *(v1)*
 
 ### Langkah dan Kode Lengkap
 
-1. Buka `app/Http/Middleware/HandleInertiaRequests.php` dan pastikan kedua key flash pelajaran (`'lesson_feedback'` dan `'lesson_result'`) tercantum pada array `'flash'` di dalam method `share()`:
+#### 1. `app/Http/Middleware/HandleInertiaRequests.php` `[UBAH]`
+
+Buka `app/Http/Middleware/HandleInertiaRequests.php` lalu tambahkan `lesson_feedback` dan `lesson_result` di dalam blok `'flash'` pada metode `share()`:
 
 ```php
             'flash' => [
@@ -1294,10 +1721,13 @@ Setelah rute terdaftar, kita menulis fitur test `tests/Feature/LessonLearningAnd
 ```
 
 **Penjelasan Kode — `app/Http/Middleware/HandleInertiaRequests.php`**
-- **Fungsi & Tujuan:** Membagikan pesan sesi sementara (`flash.lesson_feedback` dan `flash.lesson_result`) secara otomatis ke seluruh halaman Inertia agar `LessonPlayer.jsx` dapat membaca hasil evaluasi per soal maupun skor akhir lewat `usePage().props.flash`.
-- **Penjelasan Kode:** Closure `fn () => $request->session()->get(...)` bersifat *lazy*, sehingga hanya dievaluasi saat Inertia merespons request dan otomatis bernilai `null` pada halaman yang tidak mengirim flash tersebut. *(Jika di proyek Anda key ini sudah tersedia sejak Modul 03, pastikan kedua baris di atas tetap ada.)*
+- **Fungsi & Tujuan:** Membagikan data sesi sementara `lesson_feedback` dan `lesson_result` ke komponen `LessonPlayer.jsx` melalui `usePage().props.flash`.
+- **Penjelasan Kode:** Pembungkusan dengan closure `fn () => $request->session()->get(...)` membuat pengambilan data flash bersifat *lazy* hanya ketika respons Inertia dikirim.
+- **Breakdown Query & Skema/Transaksi:** Membaca session Laravel tanpa query database tambahan.
 
-2. Buka `routes/web.php`, lalu tambahkan `use` untuk `LearningPathController` dan `LessonController` pada bagian impor di atas berkas:
+#### 2. `routes/web.php` `[UBAH]`
+
+Tambahkan impor `LearningPathController` dan `LessonController` pada bagian atas `routes/web.php`:
 
 ```php
 use App\Http\Controllers\Auth\LoginController;
@@ -1311,17 +1741,18 @@ use Illuminate\Support\Facades\Route;
 ```
 
 **Penjelasan Kode — Impor Controller di `routes/web.php`**
-- **Fungsi & Tujuan:** Mengimpor `LearningPathController` dan `LessonController` agar dapat direferensikan oleh definisi rute di dalam grup `learner`.
-- **Penjelasan Kode:** Tetap mempertahankan seluruh statement `use` dari Modul 03 (`LoginController`, `LogoutController`, `RegisterController`, `WelcomeController`).
+- **Fungsi & Tujuan:** Mengimpor kedua controller Learner agar dapat direferensikan oleh definisi rute di grup `learner.`.
+- **Penjelasan Kode:** Menyisipkan dua baris `use` di antara controller Auth dan `WelcomeController` tanpa menyentuh rute grup lain.
+- **Breakdown Query & Skema/Transaksi:** Tidak ada akses database; deklarasi namespace PHP saja.
 
-3. Masih di `routes/web.php`, ganti grup rute `prefix('learner')` placeholder dari Modul 03 dengan definisi rute lengkap Pelajaran Learner berikut:
+Selanjutnya, masih di `routes/web.php`, ganti rute placeholder `learner` dari Modul 01 dengan kelima rute jalur belajar dan pemutar pelajaran berikut:
 
 ```php
 Route::post('/logout', [LogoutController::class, 'destroy'])
     ->middleware('auth')
     ->name('logout');
 
-// ~ UBAH: ganti rute placeholder learner dengan controller jalur belajar & pemutar pelajaran
+// ~ UBAH: ganti rute placeholder learner dengan LearningPathController & LessonController
 Route::middleware(['auth', 'role:learner'])->prefix('learner')->name('learner.')->group(function () {
     Route::get('/', [LearningPathController::class, 'index'])->name('home');
     Route::get('/lessons/{lesson}', [LessonController::class, 'show'])->name('lessons.show');
@@ -1334,12 +1765,11 @@ Route::middleware(['auth', 'role:validator'])->prefix('validator')->name('valida
 ```
 
 **Penjelasan Kode — Grup Rute `learner` di `routes/web.php`**
-- **Fungsi & Tujuan:** Menghubungkan endpoint jalur belajar dan pemutar pelajaran Pelajar ke `LearningPathController` dan `LessonController` di bawah proteksi autentikasi serta middleware peran `role:learner`.
-- **Penjelasan Kode:**
-  - Grup `Route::middleware(['auth', 'role:learner'])->prefix('learner')->name('learner.')` memastikan seluruh 5 rute (`learner.home`, `learner.lessons.show`, `learner.lessons.activities.complete`, `learner.lessons.responses.store`, `learner.lessons.finish`) hanya bisa diakses pengguna terautentikasi berstatus aktif dengan peran `learner` (pengguna lintas peran otomatis mendapat HTTP `403` dari `EnsureUserHasRole`).
-  - Route model binding `{lesson}` dan `{activity}` secara otomatis me-resolve UUID menjadi instance model Eloquent sebelum masuk ke controller. Rute kuis ditambahkan di Modul 06, sedangkan rute kamus dan profil ditambahkan di Modul 07.
+- **Fungsi & Tujuan:** Mengaktifkan endpoint beranda jalur belajar (`learner.home`) dan empat endpoint pemutar pelajaran (`learner.lessons.*`) di bawah middleware `['auth', 'role:learner']`.
+- **Penjelasan Kode:** Route model binding `{lesson}` dan `{activity}` secara otomatis mengikat UUID ke model `Lesson` dan `LessonActivity`, sedangkan grup `validator`, `admin`, dan `preview` tetap mempertahankan placeholder-nya hingga dibangun pada Increment 2–3.
+- **Breakdown Query & Skema/Transaksi:** Middleware `role:learner` mengecek `profiles.role` dan `profiles.is_active` sebelum masuk ke controller.
 
-4. Buat berkas `tests/Feature/LessonLearningAndSecurityTest.php` (v1) dengan isi lengkap berikut:
+#### 3. `tests/Feature/LessonLearningAndSecurityTest.php` `[BARU]` *(v1)*
 
 ```php
 <?php
@@ -1475,35 +1905,60 @@ test('unpublished lessons are hidden from learner and answer keys never appear i
 ```
 
 **Penjelasan Kode — `tests/Feature/LessonLearningAndSecurityTest.php` (v1)**
-- **Fungsi & Tujuan:** Feature test *end-to-end* yang membuktikan kontrak domain belajar reguler dan keamanan kunci jawaban: konten `draft` tidak dapat diakses Pelajar (`404`), kunci jawaban & pembahasan tidak pernah bocor ke props Inertia maupun HTML mentah, percobaan gagal (`< 75`) berstatus `failed`, serta percobaan lulus (`>= 75`) berstatus `passed` dan mencatat `LearnerLessonProgress` dengan `best_score = 100.0`. Asersi XP (`+10 XP` pada kelulusan pertama dan `+0 XP` anti-duplikasi saat mengulang) baru ditambahkan saat Modul 07 membangun sistem Gamifikasi (`GamificationService`).
+- **Fungsi & Tujuan:** Memverifikasi secara *end-to-end* bahwa pelajaran `draft` tersembunyi (`404`), kunci jawaban dan pembahasan tidak pernah bocor ke props Inertia maupun HTML mentah, serta alur percobaan gagal (`< 75`) dan lulus (`>= 75`) tercatat sah di `learner_lesson_progress`.
 - **Penjelasan Kode:**
-  - Helper `registerLearner($test, string $email)`: Mendaftarkan akun baru lewat `POST /register`, memverifikasi redirect ke `/learner`, dan mengembalikan instance `User` yang otomatis berperan `learner` dengan Bagian 1 terbuka.
-  - Test `unpublished lessons are hidden from learner and answer keys never appear in learner inertia props`:
-    1. Menjalankan `InitialCurriculumSeeder`, lalu memastikan akses ke Pelajaran 1.1 yang masih `draft` menghasilkan `assertNotFound()` (`404`).
-    2. Menambahkan 1 aktivitas materi dan 1 aktivitas latihan berisi dua soal (`MultipleChoice` dengan kunci rahasia `secret_marker => 'DO_NOT_LEAK'` dan `WordOrder` dengan `correct_order => ['W2', 'W1']`), lalu menerbitkan pelajaran (`ContentStatus::Published`).
-    3. Mengakses `GET /learner/lessons/{lesson}` dan mengaudit dua lapis: (a) `assertInertia(...)->missing(...)` memastikan properti `answer_key` dan `explanation` tidak ada di props, dan (b) `expect($response->getContent())->not->toContain(...)` memeriksa HTML mentah (termasuk atribut `data-page`) agar string `DO_NOT_LEAK`, `correct_option`, dan `correct_order` benar-benar absen.
-    4. **Percobaan 1 (Gagal):** Menyelesaikan materi, menjawab kedua soal secara salah, memanggil `/finish`, dan memverifikasi flash `lesson_result` berstatus `'failed'`.
-    5. **Percobaan 2 (Lulus):** Membuka ulang pelajaran untuk membuat percobaan baru (`$attempt2Id`), menjawab kedua soal secara benar, memanggil `/finish`, memverifikasi `status === 'passed'`, lalu memeriksa baris `LearnerLessonProgress` berstatus `'completed'` dengan `best_score` bernilai `100.0`. Materi tidak perlu dikirim ulang karena `LessonActivityProgress` sudah mencatat penyelesaian kombinasi `(user_id, lesson_id, progress_type, remedial_assignment_id)` yang sama.
-- **Breakdown Query & Transaksi:**
-  - `Unit::where('order_number', 1)->firstOrFail()` dan `Lesson::where('unit_id', $unit1->id)->where('order_number', 1)->firstOrFail()`: Mengambil Pelajaran 1.1 hasil seeder.
-  - `$lesson1->activities()->create(...)`, `$matAct->material()->create(...)`, `$exAct->questions()->create(...)`, `$question->answerKey()->create(...)`, dan `$lesson1->update(['status' => ContentStatus::Published])`: Membangun struktur materi, soal, dan kunci jawaban rahasia secara nyata di database uji.
-  - `LessonAttempt::firstOrFail()` dan `LessonAttempt::orderByDesc('attempt_number')->firstOrFail()`: Mengambil ID percobaan terbaru yang dibuat secara transaksional oleh `LearningService::startOrResumeAttempt()` saat `GET /learner/lessons/{lesson}` dipanggil.
-  - `LearnerLessonProgress::where('user_id', $learner->id)->where('lesson_id', $lesson1->id)->firstOrFail()`: Memverifikasi langsung di tabel `learner_lesson_progress` bahwa kelulusan tercatat `completed` dengan `best_score = 100.0`.
-
-### Checkpoint Verifikasi
-
-Jalankan pengujian fitur keamanan serta alur belajar, verifikasi seeder Bagian 1, dan pastikan build aset produksi frontend berhasil:
-
-```powershell
-php artisan test --filter=LessonLearningAndSecurityTest
-php artisan test --filter=SectionOneContentSeederTest
-npm run build
-```
-
-**Penjelasan Kode — Verifikasi Modul 05**
-- **Fungsi & Tujuan:** Memastikan alur belajar pelajaran reguler, perlindungan anti-bocor kunci jawaban, isi seeder Bagian 1, dan kompilasi aset frontend seluruhnya berjalan bersih.
-- **Penjelasan Kode:** Kedua perintah `php artisan test --filter=...` menjalankan feature test terkait pada SQLite `:memory:`, sedangkan `npm run build` memastikan seluruh halaman React (`LearningPath.jsx` dan `LessonPlayer.jsx`) terkompilasi tanpa galat.
+  - Memakai `InitialCurriculumSeeder::class` (belum menyertakan `BadgeSeeder` maupun asersi `xp_awarded` karena sistem XP dan Lencana dibangun di Increment 2).
+  - Mengaudit dua lapis pada `GET /learner/lessons/{lesson}`: `assertInertia()->missing(...)` untuk struktur JSON props serta `expect($response->getContent())->not->toContain(...)` untuk memastikan token rahasia `DO_NOT_LEAK`, `correct_option`, dan `correct_order` absen total dari HTML `data-page`.
+  - Menguji dua percobaan berurutan: percobaan ke-1 gagal (`status === 'failed'`), lalu percobaan ke-2 lulus (`status === 'passed'`) dengan `LearnerLessonProgress.status === 'completed'` dan `best_score === 100.0`.
+- **Breakdown Query & Skema/Transaksi:**
+  - `LessonAttempt::firstOrFail()` dan `LessonAttempt::orderByDesc('attempt_number')->firstOrFail()` memverifikasi pembuatan baris percobaan oleh `LearningService::startOrResumeAttempt()`.
+  - `LearnerLessonProgress::where('user_id', $learner->id)->where('lesson_id', $lesson1->id)->firstOrFail()` memverifikasi hasil transaksi kelulusan pada tabel `learner_lesson_progress`.
 
 ---
 
-[Sebelumnya: Modul 04](./04-engine-soal-dan-layanan-inti.md) | [Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | [Selanjutnya: Modul 06](./06-kuis-bagian-dan-remedial-adaptif.md)
+### Checkpoint Verifikasi Akhir Modul 03 (Increment 1C)
+
+#### 1. Jalankan Feature Test & Build Frontend
+
+```powershell
+php artisan test --filter=LessonLearningAndSecurityTest
+npm run build
+```
+
+**Penjelasan Kode — Verifikasi Otomatis Increment 1C**
+- **Fungsi & Tujuan:** Memastikan seluruh skenario keamanan kunci jawaban, akses pelajaran `draft`/`published`, kelulusan pelajaran reguler, serta kompilasi React/Vite lulus tanpa galat.
+- **Penjelasan Kode:** `php artisan test --filter=LessonLearningAndSecurityTest` mengeksekusi feature test di atas SQLite `:memory:`, lalu `npm run build` memverifikasi bundling aset frontend.
+- **Breakdown Query & Skema/Transaksi:** Menjalankan seluruh migrasi increment 1A–1B pada memori uji lalu memverifikasi transaksi belajar.
+
+#### 2. Mainkan Langsung **Pelajaran 1.1** di Browser
+
+Setelah test lulus, buka **dua jendela terminal PowerShell** di folder proyek untuk menjalankan server Laravel dan Vite dev server secara bersamaan:
+
+```powershell
+# Terminal 1: Jalankan server Laravel
+php artisan serve
+```
+
+**Penjelasan Kode — Menjalankan Server Laravel Lokal**
+- **Fungsi & Tujuan:** Menjalankan backend HTTP Laravel pada `http://127.0.0.1:8000`.
+- **Penjelasan Kode:** `php artisan serve` melayani rute autentikasi, Inertia, dan API internal `/learner/*`.
+- **Breakdown Query & Skema/Transaksi:** Terhubung ke database MySQL lokal sesuai konfigurasi `.env` yang sudah dimigrasi dan di-seed dengan `SectionOneContentSeeder` (v1).
+
+```powershell
+# Terminal 2: Jalankan Vite Dev Server (HMR React & Tailwind CSS v4)
+npm run dev
+```
+
+**Penjelasan Kode — Menjalankan Vite Dev Server**
+- **Fungsi & Tujuan:** Mengompilasi dan menyajikan aset JSX React serta Tailwind CSS v4 secara *live* untuk `php artisan serve`.
+- **Penjelasan Kode:** `npm run dev` menyediakan Hot Module Replacement selama proses uji coba di browser.
+- **Breakdown Query & Skema/Transaksi:** Beroperasi di lapisan aset frontend tanpa akses database.
+
+Langkah uji coba di browser:
+1. Buka `http://127.0.0.1:8000/register`, daftarkan akun Pelajar baru, dan pastikan langsung diarahkan ke `/learner`.
+2. Di halaman **Jalur Belajar Bahasa Pasan**, pastikan **Bagian 1** berstatus **Aktif** dan simpul **Pelajaran 1.1: Kata Ganti Tunggal & Jamak Awal** berlabel **MULAI** (sementara Pelajaran 1.2–1.5 berikon jam **Segera hadir (dalam validasi)**).
+3. Klik simpul **MULAI** pada **Pelajaran 1.1**, baca **Kartu Materi 1** dan **Kartu Materi 2**, tekan **Tandai Selesai & Lanjut**, jawab seluruh 6 soal pada **Latihan 1.1A** dan **Latihan 1.1B** menggunakan **Periksa Jawaban**, lalu klik **Selesaikan Pelajaran** untuk melihat skor akhir dan kembali ke Jalur Belajar dengan simpul Pelajaran 1.1 berubah menjadi hijau (**Selesai**).
+
+---
+
+[Sebelumnya: Modul 02](./02-inc1b-kurikulum-soal-dan-seeder-awal.md) | [Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | [Selanjutnya: Modul 04](./04-inc1d-kuis-unit-dan-buka-bagian-berikutnya.md)

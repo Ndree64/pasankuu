@@ -1,8 +1,8 @@
-[Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | [Selanjutnya: Modul 01](./01-inisialisasi-dan-design-system.md)
+[Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | [Selanjutnya: Modul 01](./01-inc1a-setup-auth-dan-rbac.md)
 
 # Modul 00: Peta Tutorial dan Persiapan Lingkungan PASANKU
 
-Selamat datang di panduan pembangunan aplikasi web **PASANKU** dari nol hingga siap diuji. Tutorial ini dirancang agar Anda dapat membangun ulang seluruh sistem **PASANKU** secara bertahap dari proyek Laravel baru tanpa menemui *error* ketergantungan (*zero forward-reference error*).
+Selamat datang di panduan pembangunan aplikasi web **PASANKU** dari nol hingga siap diuji dan di-deploy. Tutorial ini disusun dengan pendekatan **3 Increment × True Vertical Slice** agar di setiap modul Anda membangun fitur yang utuh dari lapisan database, backend Laravel, hingga antarmuka React + Inertia dan pengujian Pest yang dapat langsung dijalankan di browser tanpa *error* ketergantungan (*zero forward-reference error*).
 
 ---
 
@@ -17,35 +17,41 @@ Aplikasi ini melayani tiga peran utama beserta satu mode simulasi khusus:
 - **Admin (`admin`):** Mengelola unit, pelajaran, urutan aktivitas, soal dan kunci jawaban, kuis bagian, entri kamus mandiri, akun validator, serta menerbitkan konten yang sudah berstatus `approved`.
 - **Mode Pratinjau (`/preview`):** Khusus untuk `admin` dan `validator` guna menguji alur pelajaran dan kuis secara *stateless* tanpa menyimpan data ke tabel progres, percobaan, remedial, atau XP.
 
-### Alur Arsitektur Modern Monolith
+### Pipa Koneksi Antar-Berkas (Modern Monolith)
 
 PASANKU menggunakan pola **Modern Monolith** dengan **Laravel 13 + Inertia.js + React 19 (JSX) + Tailwind CSS v4 + MySQL**. Seluruh perpindahan halaman terasa seperti SPA, namun tetap memanfaatkan autentikasi sesi Laravel, CSRF, RBAC server, dan transaksi database tanpa harus memelihara REST API terpisah.
 
 ```mermaid
-flowchart TB
-    B["Browser (React 19 + Tailwind CSS v4)"]
-    I["Inertia.js Client Adapter + Ziggy route()"]
-    M["Middleware Laravel (HandleInertiaRequests, EnsureUserHasRole)"]
-    C["Thin Controllers & FormRequests (Validasi + Policy)"]
-    S["Service Layer di app/Services/ dalam DB::transaction()"]
-    E["Eloquent Models (UUID) & Backed String Enums"]
-    DB[("MySQL 8.0+ (Lokal/Laragon) atau SQLite :memory: (Pest Tests)")]
-
-    B <-->|"Props JSON & Form Visits"| I
-    I <-->|"HTTP + CSRF + Session Cookie via routes/web.php"| M
-    M --> C
-    C --> S
-    S --> E
-    E --> DB
+flowchart LR
+    P["React Page<br/>(resources/js/Pages/*.jsx)"] -->|"Inertia Form / Link + Ziggy route()"| R["routes/web.php"]
+    R -->|"HTTP + Session + CSRF"| M["Middleware<br/>(HandleInertiaRequests, EnsureUserHasRole)"]
+    M -->|"Otorisasi & Shared Props"| C["Controller + FormRequest + Policy<br/>(app/Http/, app/Policies/)"]
+    C -->|"Validasi Input & Delegasi"| S["Service + DB::transaction()<br/>(app/Services/)"]
+    S -->|"Query Atomik & Type Safety"| E["Model & Enum<br/>(app/Models/, app/Enums/)"]
+    E -->|"Eloquent UUID"| DB[("MySQL 8.0+ / SQLite :memory:")]
 ```
 
 Setiap permintaan dari browser mengikuti alur kerja yang ketat:
 
-1. **Browser (React + Inertia):** Komponen React menerima `props` JSON dari Inertia dan mengirim aksi menggunakan `router`, `useForm`, atau `Link` dengan URL dari helper `route()`.
-2. **Middleware:** `HandleInertiaRequests` menyuntikkan *shared props* global (`auth`, `flash`), sedangkan `EnsureUserHasRole` (`role`) memastikan pengguna terautentikasi, berstatus `is_active`, dan memiliki peran yang sah.
-3. **Thin Controller & FormRequest:** Controller tidak menulis logika bisnis yang rumit. Ia memvalidasi input melalui `FormRequest`, memeriksa `Policy`, memanggil `Service`, lalu mengembalikan `Inertia::render(...)` atau `redirect()->back()`.
-4. **Service Layer dalam `DB::transaction()`:** Operasi kritis seperti penilaian jawaban, pemberian XP, pembukaan unit, dan penentuan remedial dieksekusi di `app/Services/` secara atomik agar data tidak pernah setengah tersimpan.
-5. **Eloquent Models (UUID) & MySQL:** Seluruh 26 tabel domain menggunakan kunci utama UUID (`HasUuids`) dan relasi eksplisit ke MySQL 8.0+ (serta SQLite `:memory:` saat menjalankan test suite Pest).
+1. **React Page (`resources/js/Pages/*.jsx`):** Komponen React menerima `props` JSON dari Inertia dan mengirim aksi menggunakan `router`, `useForm`, atau `Link` dengan URL dari helper `route()`.
+2. **`routes/web.php` & Middleware:** Rute web memetakan URL ke controller melalui gerbang `HandleInertiaRequests` (*shared props* global seperti `auth` dan `flash`) serta `EnsureUserHasRole` (`role`) yang memverifikasi peran dan status `is_active`.
+3. **Controller + FormRequest + Policy:** Controller tetap tipis (*thin controllers*). Input divalidasi oleh `FormRequest`, hak akses entitas diperiksa oleh `Policy`, lalu eksekusi didelegasikan ke `Service`.
+4. **Service + `DB::transaction()`:** Operasi kritis seperti penilaian jawaban, pemberian XP, pembukaan unit, dan penentuan remedial dieksekusi di `app/Services/` secara atomik agar data tidak pernah setengah tersimpan.
+5. **Model & Enum -> MySQL:** Seluruh tabel domain menggunakan kunci utama UUID (`HasUuids`) dan *Backed String Enums* yang dipetakan ke MySQL 8.0+ (serta SQLite `:memory:` saat menjalankan test suite Pest).
+
+### Peta Koneksi 3 Increment × True Vertical Slice
+
+Pembangunan PASANKU dibagi menjadi tiga increment fungsional yang bertumbuh secara berurutan, ditambah tahap finalisasi:
+
+```mermaid
+flowchart TD
+    I1["Increment 1 (Modul 01–05): Fondasi, Pembelajaran Learner & Gamifikasi<br/>• Auth & RBAC + 4 Bentuk Soal (Pilihan Ganda, Susun Kata, Mencocokkan, Melengkapi)<br/>• Seeder Awal Pelajaran 1.1 -> diperluas 5 Pelajaran + Kuis Bagian 1<br/>• Lulus Kuis >= 75 langsung membuka unit berikutnya + XP, Level, Lencana, Kamus"]
+    I2["Increment 2 (Modul 06): Rekomendasi Adaptif Rule-Based & Remedial<br/>• Pemetaan primary_lesson_id pada Kuis Bagian<br/>• RecommendationService (maks. 3 lesson: error_count DESC, order_number ASC)<br/>• Penguncian kuis ulang hingga remedial selesai + hadiah +5 XP"]
+    I3["Increment 3 (Modul 07–09): Panel Admin, Panel Validator & Mode Pratinjau<br/>• Admin Kurikulum, LessonBuilder, Kuis 15–20 Soal, Kamus, Akun Validator<br/>• Validator Antrean Review, Kamus Referensi, Alur draft -> pending_review -> approved -> published<br/>• Mode Pratinjau /preview stateless tanpa mutasi DB"]
+    F["Final (Modul 10): Konsolidasi Rute, Pengujian End-to-End & Deployment<br/>• Audit routes/web.php lengkap & seluruh test suite Pest<br/>• Uji coba E2E 3 peran + panduan deployment produksi"]
+
+    I1 --> I2 --> I3 --> F
+```
 
 ---
 
@@ -106,48 +112,37 @@ Jika seluruh perintah di atas menampilkan versi yang sesuai dan kelima ekstensi 
 
 ---
 
-## 4. Peta Lengkap 10 Modul Pembangunan
+## 4. Peta Lengkap 10 Modul Pembangunan (3 Increment × True Vertical Slice)
 
-Seluruh proses pembangunan PASANKU dipecah menjadi 10 modul berurutan: dimulai dari fondasi bersama dan blok bangunan inti (Modul 01–04), diikuti **pengalaman utama Pelajar secara inkremental** (Modul 05–07) agar gambaran besar aplikasi langsung terlihat dan berjalan utuh di akhir setiap modul, lalu pembangunan Panel Admin, Panel Validator, dan Mode Pratinjau (Modul 08–09), dan ditutup konsolidasi rute serta deployment produksi (Modul 10):
+### Konvensi Penulisan Modul
 
-### Konvensi Penulisan Hibrida (Mulai Modul 03)
+Agar setiap modul langsung dapat dieksekusi tanpa *forward-reference error* dan mudah diikuti saat sebuah berkas berevolusi lintas increment:
 
-Agar alur belajar tetap bebas *forward-reference error* sekaligus mudah diikuti saat sebuah berkas berkembang di beberapa modul:
-
-- **`[BARU]` (Berkas Utuh):** Berkas yang pertama kali dibuat pada modul tersebut ditampilkan secara utuh dari baris awal hingga akhir.
+- **`[BARU]` (Berkas Utuh):** Berkas yang baru dibuat pertama kali pada modul tersebut ditulis lengkap dari baris pertama hingga baris terakhir.
 - **`[UBAH]` (Potongan Perubahan Berjangkar):** Berkas yang sudah dibuat di modul sebelumnya tidak ditulis ulang seluruhnya; hanya bagian yang berubah yang ditampilkan bersama konteks baris jangkar (*anchored snippet*) dan penanda `// + TAMBAHKAN` atau `// ~ UBAH`.
-- **Penjelasan Inline:** Mulai Modul 03, tidak ada bagian bedah kode terpisah di akhir Task—setiap blok kode sumber langsung diikuti blok **`Penjelasan Kode — <nama berkas atau bagian>`** tepat di bawahnya.
+- **Penjelasan Inline Wajib:** Tidak ada bagian bedah kode terpisah di akhir Task. Setiap blok kode (` ``` `) langsung diikuti di bawahnya oleh blok:
+  - **`Penjelasan Kode — <nama berkas atau bagian>`** (berisi *Fungsi & Tujuan*, *Penjelasan Kode*, dan *Breakdown Query & Skema/Transaksi* bila menyentuh migrasi/skema, query, transaksi, validasi DB, atau keamanan payload).
 
-| Modul | Berkas Tutorial | Fokus Pembangunan |
-| --- | --- | --- |
-| **Modul 01** | [Inisialisasi Proyek dan Design System](./01-inisialisasi-dan-design-system.md) | Instalasi paket Laravel, Inertia, React, Tailwind v4, Pest, aset maskot, 8 komponen UI dasar, dan 3 layout responsif. |
-| **Modul 02** | [Database, Enum, Model, dan Seeder](./02-database-enum-model-dan-seeder.md) | Delapan PHP Backed String Enums, migrasi 26 tabel UUID, 26 model Eloquent beserta relasinya, factory, seeder awal termasuk `SectionOneContentSeeder` (30 soal Pelajaran 1.1–1.5 + 20 soal Kuis Bagian 1), dan smoke test. |
-| **Modul 03** | [Autentikasi, Middleware, dan RBAC](./03-autentikasi-middleware-dan-rbac.md) | `HandleInertiaRequests` v1 (`auth` & `flash` dasar saja), `EnsureUserHasRole`, `bootstrap/app.php`, halaman `Welcome`, `Register`, `Login`, `Logout`, `routes/web.php` v1 (4 placeholder sementara), dan `AuthAndRbacTest`. *(Policy otorisasi dipindah ke Modul 08–09.)* |
-| **Modul 04** | [Engine Soal dan Layanan Inti](./04-engine-soal-dan-layanan-inti.md) | `ScoringService` beserta unit test (4 tipe soal + skor parsial *matching*), `AccessControlService` v1 (akses unit & lesson), dan 4 komponen soal React Pelajar (`MultipleChoice`, `WordOrder`, `MatchingPairs`, `FillBlank`). *(Tanpa `RecommendationService`, `GamificationService`, dan `QuestionEditor`.)* |
-| **Modul 05** | [Alur Belajar Pelajaran Learner](./05-alur-belajar-pelajaran-learner.md) | `LearningService` v1 (mode belajar reguler), `LearningPath` v1, `LessonPlayer` v1 tanpa membocorkan kunci jawaban, penambahan *flash* pelajaran pada `HandleInertiaRequests`, pembaruan `routes/web.php`, dan `LessonLearningAndSecurityTest` v1. |
-| **Modul 06** | [Kuis Bagian dan Remedial Adaptif](./06-kuis-bagian-dan-remedial-adaptif.md) | `RecommendationService` + unit test, perluasan `AccessControlService` untuk kuis & remedial, `QuizService` v1, integrasi mode remedial ke `LearningService`/`LessonController`/`LearningPath`, `QuizController` & `QuizPlayer`, penambahan `quiz_result` di `HandleInertiaRequests`, dan `QuizAndRemedialTest` v1. |
-| **Modul 07** | [Profil, Gamifikasi, dan Kamus Pelajar](./07-profil-gamifikasi-dan-kamus-learner.md) | `GamificationService` + unit test (XP, Level, Lencana, Papan Skor Top 5), integrasi XP/Level/Lencana ke `HandleInertiaRequests`, `LearningService`, `QuizService`, dan `LearningPath`, `ProfileController` & `Profile`, `DictionaryController` & `Dictionary` (pencarian kamus Pelajar *real-time*), pembaruan tes terdahulu + `GamificationAndLearnerPagesTest`. |
-| **Modul 08** | [Panel Admin, Kurikulum, Kamus, dan Validator](./08-panel-admin-kurikulum-dan-validator.md) | `LessonPolicy`, `QuizPolicy`, `ValidatorPolicy`, `ContentValidationService`, `SaveQuestionRequest`, `QuestionEditor`, seluruh Controller & halaman Admin (Dashboard, Kurikulum akordeon, `LessonBuilder`, Kuis 15–20 soal, akun Validator), `DictionaryService` v1 operasi Admin, `SaveVocabularyRequest`, pembaruan `routes/web.php`, dan `AdminContentManagementTest`. |
-| **Modul 09** | [Panel Validator, Kamus Referensi, dan Mode Pratinjau](./09-panel-validator-dan-mode-pratinjau.md) | `ReviewPolicy`, seluruh Controller & halaman Validator (`ReviewQueue`, `ReviewDetail`, `ReviewHistory`, `/validator/kamus`), perluasan `DictionaryService` (`approve`/`requestChanges`), penambahan `preview_result` di `HandleInertiaRequests`, `PreviewController` & 3 halaman Preview *stateless* (`/preview`), pembaruan `routes/web.php`, `ContentValidationAndPreviewTest`, dan `DictionaryManagementTest`. |
-| **Modul 10** | [Konsolidasi Pengujian dan Deployment Produksi](./10-konsolidasi-pengujian-dan-deployment.md) | Konsolidasi penuh `routes/web.php`, verifikasi seluruh test suite `php artisan test`, uji coba *end-to-end* 3 peran, serta panduan deployment produksi. |
+| Increment & Modul | Berkas Tutorial | Rekomendasi Branch Git | Fokus Vertical Slice |
+| --- | --- | --- | --- |
+| **Inc 1A — Modul 01** | [Setup, Auth, dan RBAC](./01-inc1a-setup-auth-dan-rbac.md) | `inc-1a-auth-rbac` | Inisialisasi Laravel + Inertia + React 19 + Tailwind v4 + Pest, UI autentikasi minimal (`TactileButton`, `WovenDivider`, `GuestLayout`), `UserRole`, migrasi & model `User`/`Profile` v1, `InitialAdminSeeder`, `HandleInertiaRequests` v1, `EnsureUserHasRole`, halaman `Welcome`/`Register`/`Login`, rute v1 + 4 placeholder, serta `AuthAndRbacTest` v1. |
+| **Inc 1B — Modul 02** | [Kurikulum, Soal, dan Seeder Awal](./02-inc1b-kurikulum-soal-dan-seeder-awal.md) | `inc-1b-kurikulum-soal` | Enum & migrasi/model kurikulum, materi, kosakata, soal 4 tipe + kunci jawaban terpisah (`LessonQuestion`, `LessonQuestionAnswerKey`), `InitialCurriculumSeeder` v1 & seeder awal Pelajaran 1.1 (`SectionOneContentSeeder` v1), pembaruan `RegisterController` untuk `UnitUnlock`, `ScoringService` + test, `AccessControlService` v1, dan 4 komponen soal React Pelajar (`MultipleChoice`, `WordOrder`, `MatchingPairs`, `FillBlank`). |
+| **Inc 1C — Modul 03** | [Jalur Belajar dan Pelajaran Learner](./03-inc1c-jalur-belajar-dan-pelajaran-learner.md) | `inc-1c-lesson-learner` | `AppLayout` v1, `FocusLayout`, `ProgressBar`, `StatusBadge`, `EmptyState`, `LearningService` v1 (mode reguler), halaman `LearningPath` v1 & `LessonPlayer` tanpa membocorkan kunci jawaban, pembaruan `HandleInertiaRequests` & `routes/web.php`, serta `LessonLearningAndSecurityTest` v1. |
+| **Inc 1D — Modul 04** | [Kuis Unit dan Buka Bagian Berikutnya](./04-inc1d-kuis-unit-dan-buka-bagian-berikutnya.md) | `inc-1d-unit-quiz` | Perluasan seeder ke 5 Pelajaran (30 soal) + 20 soal Kuis Bagian 1 (`SectionOneContentSeeder` v2), tabel & model `unit_quizzes`/`quiz_questions`/`quiz_attempts`/`quiz_responses`, perluasan `AccessControlService` untuk kuis, `QuizService` v1 (lulus ≥ 75 langsung membuka unit berikutnya), halaman `QuizPlayer`, `SectionOneContentSeederTest` v1, dan `QuizAndRemedialTest` v1. |
+| **Inc 1E — Modul 05** | [Gamifikasi, Profil, dan Kamus Digital](./05-inc1e-gamifikasi-profil-dan-kamus-digital.md) | `inc-1e-gamifikasi-kamus` | Enum/tabel/model XP & lencana (`XpTransaction`, `Badge`, `UserBadge`), `BadgeSeeder`, `GamificationService` + unit test (XP unik +10/+25, Level, 5 Lencana), sinkronisasi `total_xp` ke `HandleInertiaRequests` & `AppLayout`, halaman `Profile` (Lencana, Riwayat, Papan Skor Top 5), halaman `Dictionary` real-time, `FoundationSmokeTest`, pembaruan tes terdahulu, dan `GamificationAndLearnerPagesTest`. |
+| **Inc 2 — Modul 06** | [Rekomendasi Adaptif dan Remedial](./06-inc2-rekomendasi-adaptif-dan-remedial.md) | `inc-2-remedial-adaptif` | Enum/tabel/model `RemedialAssignment` (migrasi append-only `lesson_activity_progress` & `lesson_attempts`), `RecommendationService` + unit test (maks. 3 lesson `error_count DESC, order_number ASC`), integrasi mode remedial ke `LearningService` (+5 XP), `AccessControlService` & `QuizService` (blokir kuis ulang sebelum remedial selesai), kartu remedial di `LearningPath`, dan `QuizAndRemedialTest` final. |
+| **Inc 3A — Modul 07** | [Panel Admin: Kurikulum dan Lesson Builder](./07-inc3a-panel-admin-kurikulum-dan-lesson-builder.md) | `inc-3a-admin-kurikulum` | Enum/tabel/model `ContentReview`, `LessonPolicy`, `QuizPolicy`, `ValidatorPolicy`, `ContentValidationService` v1 (operasi Admin), komponen `QuestionEditor`, `QuestionSummary`, `PageSkeleton`, `ErrorState`, `AppLayout` sidebar Admin, Dashboard Admin, manajemen Unit & Lesson akordeon (`Units`), dan `LessonBuilder`. |
+| **Inc 3B — Modul 08** | [Panel Admin: Kuis, Kamus, dan Validator](./08-inc3b-panel-admin-kuis-kamus-dan-validator.md) | `inc-3b-admin-kuis-kamus` | Manajemen Kuis Bagian 15–20 soal & `primary_lesson_id` (`Quizzes`), `DictionaryService` v1 operasi Admin & `SaveVocabularyRequest` (`/admin/kamus`), manajemen akun Validator (`/admin/validators`), pembaruan rute `/admin/*`, serta `AdminContentManagementTest`. |
+| **Inc 3C — Modul 09** | [Panel Validator dan Mode Pratinjau](./09-inc3c-panel-validator-dan-mode-pratinjau.md) | `inc-3c-validator-preview` | `ReviewPolicy`, perluasan `ContentValidationService` & `DictionaryService` (`approve`/`requestChanges`), `AppLayout` sidebar Validator & banner Pratinjau, antrean & detail tinjauan (`ReviewQueue`, `ReviewDetail`, `ReviewHistory`), Kamus Referensi Validator (`/validator/kamus`), Mode Pratinjau *stateless* (`/preview`), `ContentValidationAndPreviewTest`, dan `DictionaryManagementTest`. |
+| **Final — Modul 10** | [Konsolidasi, Pengujian, dan Deployment](./10-konsolidasi-pengujian-dan-deployment.md) | `final-deploy` | Konsolidasi penuh `routes/web.php`, verifikasi seluruh test suite `php artisan test`, uji coba *end-to-end* 3 peran di browser, dan panduan deployment produksi. |
 
-### Mengapa Urutan Ini Bebas Error Ketergantungan (*Zero Forward-Reference Error*)
-
-Urutan Modul 01 sampai Modul 10 disusun dengan prinsip *just-in-time dependency*: setiap kelas, Policy, maupun komponen hanya dibuat ketika modul konsumennya sudah siap digunakan dan diuji:
-
-1. **Lapisan Tampilan dan Konfigurasi Lebih Dulu (Modul 01):** `app.css`, komponen UI (`TactileButton`, `StatusBadge`, `ProgressBar`), dan ketiga Layout (`GuestLayout`, `AppLayout`, `FocusLayout`) dibangun lebih awal agar setiap halaman di Modul 03 ke atas dapat langsung mengimpornya tanpa file yang belum ada.
-2. **Skema Data & Konten Evaluasi Bagian 1 Sejak Awal (Modul 02):** Enum, 26 Model UUID, dan seeder (`InitialAdminSeeder`, `InitialCurriculumSeeder`, `BadgeSeeder`, serta `SectionOneContentSeeder`) disiapkan di awal. Dengan `SectionOneContentSeeder`, Pelajaran 1.1–1.5 (30 soal) dan Kuis Bagian 1 (20 soal) langsung tersedia dalam status `published` sehingga fitur Pelajar di Modul 05–07 bisa langsung dicoba di browser.
-3. **Pintu Masuk Minimalis Sebelum Fitur Peran (Modul 03):** `HandleInertiaRequests` v1 (hanya `auth` & `flash` dasar) dan `EnsureUserHasRole` dipasang lebih dulu bersama rute placeholder sementara agar rute Learner, Admin, Validator, dan Preview langsung terlindungi sejak awal. Policy otorisasi sengaja tidak dibuat di sini, melainkan tepat pada Modul 08–09 saat controller Admin dan Validator ditulis.
-4. **Engine Penilaian dan Kontrol Akses Pelajaran Sebelum Konsumennya (Modul 04):** `ScoringService`, `AccessControlService` v1 (akses unit dan pelajaran), serta 4 komponen soal React Pelajar dibangun dan diuji di Unit Test lebih dulu agar alur belajar di Modul 05 dapat langsung memakainya. Layanan untuk fitur berikutnya (`RecommendationService`, `GamificationService`, dan `QuestionEditor` Admin) baru dihadirkan tepat di modul masing-masing.
-5. **Klaster Pelajar Secara Inkremental (Modul 05 sampai 07):** Pembaca membangun pengalaman Pelajar tahap demi tahap namun selalu utuh pada akhir tiap modul: mulai dari alur pelajaran reguler (`LearningService` v1 & `LessonPlayer` di Modul 05), berlanjut ke Kuis Bagian & Remedial adaptif (`RecommendationService` & `QuizService` di Modul 06), lalu melengkapi Profil, Gamifikasi XP/Level/Lencana (`GamificationService`), dan Kamus Pelajar (Modul 07).
-6. **Panel Admin, Panel Validator, Mode Pratinjau, dan Finalisasi (Modul 08 sampai 10):** Setelah memahami bagaimana konten dikonsumsi Pelajar, pembaca membangun Panel Admin lengkap beserta `LessonPolicy`, `QuizPolicy`, `ValidatorPolicy`, `ContentValidationService`, dan `QuestionEditor` (Modul 08), diikuti Panel Validator (`ReviewPolicy`), Kamus Referensi, serta Mode Pratinjau *stateless* (Modul 09), lalu mengonsolidasikan `routes/web.php` dan memverifikasi seluruh test suite hingga siap produksi (Modul 10).
 ---
 
 ## 5. Kamus Konsep Inti
 
 Berikut enam istilah teknis yang paling sering muncul di seluruh tutorial ini:
 
-1. **Inertia Shared Props:** Data global yang dikirim otomatis oleh `App\Http\Middleware\HandleInertiaRequests` ke setiap komponen halaman React (misalnya `auth.user`, `total_xp`, dan pesan `flash.success` / `flash.error`) sehingga dapat dibaca lewat hook `usePage().props` tanpa harus dikirim berulang di setiap Controller.
+1. **Inertia Shared Props:** Data global yang dikirim otomatis oleh `App\Http\Middleware\HandleInertiaRequests` ke setiap komponen halaman React (misalnya `auth.user`, dan nantinya `total_xp` serta pesan `flash`) sehingga dapat dibaca lewat hook `usePage().props` tanpa harus dikirim berulang di setiap Controller.
 2. **Ziggy (`tightenco/ziggy`):** Paket yang mengekspor daftar *named routes* Laravel ke browser melalui direktif `@routes` di `app.blade.php`. Dengan Ziggy, kode React dapat memanggil `route('learner.lessons.show', lesson.id)` tanpa menulis URL secara manual.
 3. **Backed String Enum:** Fitur PHP 8.1+ (`enum ContentStatus: string`) yang mengikat setiap kasus Enum ke nilai string spesifik di database. Penggunaan Enum mencegah salah ketik string mentah dan memudahkan validasi serta *casting* di Eloquent Model.
 4. **UUID Primary Key (`HasUuids`):** Setiap tabel domain menggunakan string UUID 36 karakter sebagai `id` alih-alih angka auto-increment. Keuntungannya adalah ID tidak mudah ditebak dari URL browser dan lebih aman saat menyinkronkan data.
@@ -156,5 +151,4 @@ Berikut enam istilah teknis yang paling sering muncul di seluruh tutorial ini:
 
 ---
 
-[Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | [Selanjutnya: Modul 01](./01-inisialisasi-dan-design-system.md)
-
+[Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | [Selanjutnya: Modul 01](./01-inc1a-setup-auth-dan-rbac.md)
