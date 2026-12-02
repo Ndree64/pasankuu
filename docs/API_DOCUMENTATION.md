@@ -124,7 +124,8 @@ Setiap respons `Inertia::render(...)` secara otomatis menyertakan objek `props` 
 
 | Method | Endpoint | Route Name | Deskripsi & Kontrak Props / Payload | 
 | ----- | ----- | ----- | ----- | 
-| `GET` | `/admin/quizzes` | `admin.quizzes.index` | Render `Admin/Quizzes.jsx`. Query: `?unit_id=`. Props: `units[]`, `selected_quiz` (beserta soal, `primary_lesson_id`, dan `answer_key`), `unit_lessons[]`. | 
+| `GET` | `/admin/quizzes` | `admin.quizzes.index` | Render `Admin/Quizzes.jsx`. Query: `?unit_id=`. Props: `units[]`, `selected_quiz` (beserta soal, `primary_lesson_id`, dan `answer_key`), `unit_lessons[]`, `lesson_question_bank[]`. | 
+| `POST` | `/admin/quizzes/{quiz}/questions/import` | `admin.quizzes.questions.import` | Menyalin soal terpilih dari pelajaran pada Bagian yang sama sebagai *snapshot* ke `quiz_questions` (maks total 20 soal). Payload: `{ lesson_question_ids: string[] }`. |
 | `POST` | `/admin/quizzes/{quiz}/questions` | `admin.quizzes.questions.store` | Menambah soal quiz (maks 20 soal). Payload wajib menyertakan `primary_lesson_id`, `question_type` (4 tipe), `question_data`, `answer_key`, `points`. | 
 | `PUT` | `/admin/quiz-questions/{question}` | `admin.quiz-questions.update` | Memperbarui soal quiz dan kunci jawabannya. | 
 | `DELETE` | `/admin/quiz-questions/{question}` | `admin.quiz-questions.destroy` | Menghapus soal quiz. | 
