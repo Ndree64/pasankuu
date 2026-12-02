@@ -5,6 +5,7 @@ import FocusLayout from '../../Layouts/FocusLayout';
 import TactileButton from '../../Components/UI/TactileButton';
 import StatusBadge from '../../Components/UI/StatusBadge';
 import MultipleChoice from '../../Components/Questions/MultipleChoice';
+import WordOrder from '../../Components/Questions/WordOrder';
 import MatchingPairs from '../../Components/Questions/MatchingPairs';
 import FillBlank from '../../Components/Questions/FillBlank';
 
@@ -59,7 +60,7 @@ export default function QuizPlayer({ unit, quiz, attempt, questions }) {
                     <div className="text-center space-y-3">
                         <StatusBadge
                             status={quizResult.status}
-                            labelOverride={quizResult.status === 'passed' ? 'Lulus Quiz Unit' : 'Belum Lulus Quiz Unit'}
+                            labelOverride={quizResult.status === 'passed' ? 'Lulus Kuis Bagian' : 'Belum Lulus Kuis Bagian'}
                         />
                         <h1 className="font-display text-4xl font-bold text-ink">{quizResult.score} / 100</h1>
 
@@ -72,7 +73,7 @@ export default function QuizPlayer({ unit, quiz, attempt, questions }) {
 
                         {quizResult.unlocked_next_unit && (
                             <p className="text-sm font-semibold text-success">
-                                Unit {quizResult.unlocked_next_unit.order_number} ({quizResult.unlocked_next_unit.title}) kini terbuka!
+                                Bagian {quizResult.unlocked_next_unit.order_number} ({quizResult.unlocked_next_unit.title}) kini terbuka!
                             </p>
                         )}
                     </div>
@@ -81,10 +82,10 @@ export default function QuizPlayer({ unit, quiz, attempt, questions }) {
                         <div className="bg-accent-tint border-2 border-accent-border rounded-[16px] p-5 space-y-3">
                             <div className="flex items-center gap-2 font-display font-bold text-lg text-ink">
                                 <AlertTriangle className="w-5 h-5" aria-hidden="true" />
-                                <span>Rekomendasi Remedial Wajib (Maks. 3 Lesson)</span>
+                                <span>Rekomendasi Remedial Wajib (Maks. 3 Pelajaran)</span>
                             </div>
                             <p className="text-sm text-ink-soft">
-                                Selesaikan lesson berikut terlebih dahulu sebelum mengulang Quiz Unit:
+                                Selesaikan pelajaran berikut terlebih dahulu sebelum mengulang Kuis Bagian:
                             </p>
                             <div className="space-y-2">
                                 {quizResult.remedials.map((r) => (
@@ -94,7 +95,7 @@ export default function QuizPlayer({ unit, quiz, attempt, questions }) {
                                                 Prioritas #{r.priority_order} | {r.error_count} kesalahan
                                             </p>
                                             <p className="font-bold text-ink">
-                                                Lesson {unit.order_number}.{r.lesson_order}: {r.lesson_title}
+                                                Pelajaran {unit.order_number}.{r.lesson_order}: {r.lesson_title}
                                             </p>
                                         </div>
                                         <TactileButton
@@ -135,7 +136,7 @@ export default function QuizPlayer({ unit, quiz, attempt, questions }) {
                 <div className="space-y-6">
                     <div className="bg-surface border border-border-subtle rounded-[20px] p-5 space-y-3">
                         <p className="text-xs font-bold uppercase text-ink-soft">
-                            Evaluasi Unit {unit.order_number}: {unit.title}
+                            Evaluasi Bagian {unit.order_number}: {unit.title}
                         </p>
                         <h1 className="font-display text-2xl font-bold text-ink">{quiz.title}</h1>
                         <p className="text-sm text-ink-soft">
@@ -176,7 +177,14 @@ export default function QuizPlayer({ unit, quiz, attempt, questions }) {
                             </div>
                             <p className="font-semibold text-ink">{q.question_text}</p>
 
-                            {q.question_type === 'matching' ? (
+                            {q.question_type === 'word_order' ? (
+                                <WordOrder
+                                    question={q}
+                                    value={answers[q.id]}
+                                    disabled={submitting}
+                                    onChange={(val) => setAnswers({ ...answers, [q.id]: val })}
+                                />
+                            ) : q.question_type === 'matching' ? (
                                 <MatchingPairs
                                     question={q}
                                     value={answers[q.id]}
@@ -210,7 +218,7 @@ export default function QuizPlayer({ unit, quiz, attempt, questions }) {
 
                     <div className="flex justify-end">
                         <TactileButton variant="brand" disabled={submitting} onClick={handleSubmit}>
-                            {submitting ? 'Menilai Jawaban...' : 'Kirim Jawaban Quiz Unit'}
+                            {submitting ? 'Menilai Jawaban...' : 'Kirim Jawaban Kuis Bagian'}
                         </TactileButton>
                     </div>
                 </div>

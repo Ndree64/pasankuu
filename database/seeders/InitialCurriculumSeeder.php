@@ -14,14 +14,14 @@ class InitialCurriculumSeeder extends Seeder
     {
         $curriculum = [
             1 => [
-                'title' => 'Sapaan dan Ungkapan Dasar',
-                'description' => 'Mengenal Bahasa Pasan, sapaan saat bertemu, menanyakan kabar, ucapan terima kasih, dan perpisahan.',
+                'title' => 'Identitas, Sapaan & Kata Tanya',
+                'description' => "Mengenal kata ganti orang, kata sandang 'i', salam harian, menanyakan kabar, keberadaan, perpisahan, kata tanya dasar, dan perkenalan diri.",
                 'lessons' => [
-                    1 => 'Pengenalan Bahasa Pasan & Kosakata Dasar',
-                    2 => 'Sapaan Sederhana',
-                    3 => 'Menanyakan Kabar & Responsnya',
-                    4 => 'Terima Kasih & Permintaan Maaf',
-                    5 => 'Ungkapan Perpisahan',
+                    1 => 'Kata Ganti Tunggal & Jamak Awal',
+                    2 => "Kata Ganti Jamak & Sandang 'i'",
+                    3 => 'Salam Harian & Respon Sopan',
+                    4 => 'Tanya Kabar, Keberadaan & Pamit',
+                    5 => 'Kata Tanya & Perkenalan Diri',
                 ],
             ],
             2 => [
@@ -99,8 +99,8 @@ class InitialCurriculumSeeder extends Seeder
             UnitQuiz::firstOrCreate(
                 ['unit_id' => $unit->id],
                 [
-                    'title' => "Quiz Unit {$unitOrder}: {$unitData['title']}",
-                    'description' => "Evaluasi pemahaman seluruh materi pada Unit {$unitOrder}.",
+                    'title' => "Kuis Bagian {$unitOrder}: {$unitData['title']}",
+                    'description' => "Evaluasi pemahaman seluruh materi pada Bagian {$unitOrder}.",
                     'passing_score' => 75.00,
                     'content_version' => 1,
                     'status' => ContentStatus::Draft,

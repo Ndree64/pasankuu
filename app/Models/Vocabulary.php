@@ -43,4 +43,10 @@ class Vocabulary extends Model
     {
         return $this->belongsToMany(LessonMaterial::class, 'material_vocabularies', 'vocabulary_id', 'material_id');
     }
+
+    /** Entri kamus mandiri: tidak dimiliki pelajaran mana pun (first_lesson_id kosong). */
+    public function scopeDictionary($query)
+    {
+        return $query->whereNull('first_lesson_id');
+    }
 }

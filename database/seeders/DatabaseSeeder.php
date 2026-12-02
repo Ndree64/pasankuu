@@ -12,6 +12,7 @@ class DatabaseSeeder extends Seeder
             InitialAdminSeeder::class,
             InitialCurriculumSeeder::class,
             BadgeSeeder::class,
+            SectionOneContentSeeder::class,
         ]);
     }
 }

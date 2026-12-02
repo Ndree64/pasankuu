@@ -8,12 +8,12 @@ const STATUS_MAP = {
         Icon: Pencil,
     },
     pending_review: {
-        label: 'Menunggu Review',
+        label: 'Menunggu Tinjauan',
         classes: 'bg-accent-tint text-ink border-accent-border',
         Icon: Clock,
     },
     pending: {
-        label: 'Menunggu Review',
+        label: 'Menunggu Tinjauan',
         classes: 'bg-accent-tint text-ink border-accent-border',
         Icon: Clock,
     },

@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Learner;
 
 use App\Enums\AttemptStatus;
+use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Models\Badge;
+use App\Models\Profile;
 use App\Models\QuizAttempt;
 use App\Models\UserBadge;
 use App\Models\XpTransaction;
@@ -71,6 +73,36 @@ class ProfileController extends Controller
                 'created_at' => $tx->created_at?->toDateTimeString(),
             ])->values();
 
+        $rankings = Profile::withSum('xpTransactions as total_xp', 'xp_amount')
+            ->where('role', UserRole::Learner)
+            ->where('is_active', true)
+            ->get()
+            ->sort(function (Profile $a, Profile $b) {
+                $xpA = (int) ($a->total_xp ?? 0);
+                $xpB = (int) ($b->total_xp ?? 0);
+                if ($xpA !== $xpB) {
+                    return $xpB <=> $xpA;
+                }
+
+                return strcmp($a->full_name, $b->full_name);
+            })
+            ->values()
+            ->map(function (Profile $learnerProfile, int $index) use ($profile) {
+                $learnerXp = (int) ($learnerProfile->total_xp ?? 0);
+                $learnerLevel = $this->gamificationService->calculateLevelInfo($learnerXp);
+
+                return [
+                    'rank' => $index + 1,
+                    'user_id' => $learnerProfile->id,
+                    'full_name' => $learnerProfile->full_name,
+                    'total_xp' => $learnerXp,
+                    'level' => $learnerLevel['level'],
+                    'level_title' => $learnerLevel['title'],
+                    'is_current_user' => $learnerProfile->id === $profile->id,
+                ];
+            })
+            ->values();
+
         return Inertia::render('Learner/Profile', [
             'profile' => [
                 'id' => $profile->id,
@@ -82,6 +114,8 @@ class ProfileController extends Controller
             'badges' => $badges,
             'quiz_history' => $quizHistory,
             'xp_history' => $xpHistory,
+            'leaderboard' => $rankings->take(5)->values(),
+            'current_user_rank' => $rankings->firstWhere('is_current_user', true),
         ]);
     }
 }

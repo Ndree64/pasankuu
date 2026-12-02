@@ -62,7 +62,7 @@ app/Enums/
 ├── ActivityType.php        # Jenis aktivitas dalam lesson: 'material', 'exercise'
 ├── AttemptStatus.php       # Status percobaan lesson & quiz: 'in_progress', 'passed', 'failed'
 ├── ContentStatus.php       # Siklus hidup konten: 'draft', 'pending_review', 'changes_requested', 'approved', 'published'
-├── QuestionType.php        # 4 tipe soal terstruktur: 'mc_pasan_to_id', 'mc_id_to_pasan', 'matching', 'fill_blank'
+├── QuestionType.php        # 4 tipe soal terstruktur: 'multiple_choice', 'word_order', 'matching', 'fill_blank'
 ├── RemedialStatus.php      # Status tugas remedial: 'pending', 'in_progress', 'completed'
 ├── ReviewStatus.php        # Status keputusan validasi: 'pending', 'approved', 'changes_requested'
 ├── UserRole.php            # Peran RBAC: 'admin', 'validator', 'learner'
@@ -83,28 +83,31 @@ app/Http/
 │   │   └── RegisterController.php              # Registrasi publik (selalu role=learner + buka Unit 1 di unit_unlocks)
 │   ├── Admin/
 │   │   ├── DashboardController.php             # Ringkasan pipeline 4+1 status konten, tindakan prioritas, statistik
-│   │   ├── UnitController.php                  # Daftar 5 Unit & 25 Lesson, tambah lesson draf baru
-│   │   ├── LessonBuilderController.php         # CRUD identitas lesson, aktivitas, materi, kosakata, contoh, 4 tipe soal, reorder, submit/cancel/publish
-│   │   ├── QuizController.php                  # Pengelolaan soal Quiz Unit (15-20 soal + primary_lesson_id), ajukan & terbitkan
+│   │   ├── UnitController.php                  # Daftar Unit akordeon, tambah/hapus Unit & Pelajaran draf, re-index order_number
+│   │   ├── LessonBuilderController.php         # CRUD identitas pelajaran, aktivitas, materi, kosakata, contoh, 4 tipe soal, reorder, submit/cancel/publish
+│   │   ├── QuizController.php                  # Pengelolaan soal Kuis Unit (15-20 soal + primary_lesson_id), ajukan & terbitkan
+│   │   ├── DictionaryController.php            # CRUD entri Kamus mandiri + ajukan/batalkan pengajuan ke Validator
 │   │   └── ValidatorManagementController.php   # Daftar Validator, buat akun Validator baru, toggle is_active
 │   ├── Validator/
-│   │   ├── ReviewQueueController.php           # Antrean review + ringkasan hitungan status + filter tab
+│   │   ├── ReviewQueueController.php           # Antrean tinjauan + ringkasan hitungan status + filter tab
 │   │   ├── ReviewDetailController.php          # Paket pemeriksaan detail (materi, kosakata, soal & answer_key), approve/request-changes
 │   │   ├── ReviewHistoryController.php         # Riwayat keputusan validasi oleh Validator
-│   │   └── ReferenceDictionaryController.php   # Kamus referensi lengkap (termasuk draft & pending_review)
+│   │   └── ReferenceDictionaryController.php   # Kamus referensi entri mandiri lintas status + setujui/minta revisi
 │   └── Learner/
-│       ├── LearningPathController.php          # Jalur belajar 5 Unit, status node, dan kartu remedial aktif
-│       ├── LessonController.php                # Pemutar Lesson reguler/remedial (proyeksi kolom tanpa answerKey)
-│       ├── QuizController.php                  # Pemutar Quiz Unit dengan gate kelulusan 5 lesson & remedial
+│       ├── LearningPathController.php          # Jalur belajar Unit & Pelajaran, status node, dan kartu remedial aktif
+│       ├── LessonController.php                # Pemutar Pelajaran reguler/remedial (proyeksi kolom tanpa answerKey)
+│       ├── QuizController.php                  # Pemutar Kuis Unit dengan gate kelulusan seluruh pelajaran & remedial
 │       ├── DictionaryController.php            # Kamus real-time khusus kosakata berstatus approved
-│       ├── LeaderboardController.php           # Podium top 3 dan peringkat XP seluruh Learner
-│       └── ProfileController.php               # Profil, tier level, lencana, riwayat quiz, dan riwayat XP
+│       └── ProfileController.php               # Profil, tingkat XP, lencana, riwayat kuis/XP, & Papan Skor Top 5
 ├── Middleware/
 │   ├── EnsureUserHasRole.php                   # Middleware 'role': cek auth, cek profiles.is_active, blokir 403 lintas peran
 │   └── HandleInertiaRequests.php               # Shared props global (auth.user + total_xp + flash messages/results)
 └── Requests/
+    ├── Admin/
+    │   ├── SaveQuestionRequest.php             # Validasi terpusat payload 4 tipe soal (pelajaran & kuis) beserta primary_lesson_id
+    │   └── SaveVocabularyRequest.php           # Validasi entri Kamus (kata, arti unik, catatan sumber)
     └── Auth/
-        ├── LoginRequest.php                    # Validasi email, password, remember
+        ├── LoginRequest.php                    # Validasi login (email/username), password, remember
         └── RegisterRequest.php                 # Validasi full_name, email unik, password confirmed min 8
 ```
 
@@ -154,6 +157,7 @@ app/
 └── Services/
     ├── AccessControlService.php        # Aturan pembukaan unit, urutan lesson berurutan, dan izin mulai Quiz Unit
     ├── ContentValidationService.php    # Siklus status konten, lock pending_review, bump content_version, validasi 15-20 soal quiz
+    ├── DictionaryService.php           # Siklus status entri Kamus mandiri (simpan, ajukan, batalkan, setujui, minta revisi)
     ├── GamificationService.php         # Award XP sekali pakai (+10/+5/+25), kalkulasi 5 tier Level, pemberian Badge idempoten
     ├── LearningService.php             # Start/resume attempt reguler & remedial, simpan progres aktivitas, finishAttempt atomik
     ├── QuizService.php                 # Start/resume quiz, validasi seluruh soal terjawab, submit atomik + buka unit baru / panggil remedial
@@ -228,8 +232,8 @@ resources/
     ├── app.jsx                         # Entrypoint React + Inertia createInertiaApp
     ├── Layouts/
     │   ├── GuestLayout.jsx             # Layout halaman publik & autentikasi
-    │   ├── AppLayout.jsx               # Layout utama responsif per peran (Mobile 4-tab bottom nav, Tablet sidebar, Desktop sidebar + rightRail, banner preview)
-    │   └── FocusLayout.jsx             # Kanvas fokus maks 960px tanpa nav global untuk Lesson & Quiz
+    │   ├── AppLayout.jsx               # Layout utama responsif per peran (Mobile 3/4-tab bottom nav, Sidebar, lebar kondisional rightRail)
+    │   └── FocusLayout.jsx             # Kanvas fokus maks 960px tanpa nav global untuk Pelajaran & Kuis
     ├── Components/
     │   ├── UI/
     │   │   ├── EmptyState.jsx          # Komponen state data kosong dengan ikon maskot
@@ -245,34 +249,35 @@ resources/
     │   └── Questions/
     │       ├── FillBlank.jsx           # Komponen interaktif soal melengkapi kalimat rumpang
     │       ├── MatchingPairs.jsx       # Komponen interaktif mencocokkan pasangan kiri-kanan dengan penomoran pasangan
-    │       └── MultipleChoice.jsx      # Komponen interaktif pilihan ganda (dipakai mc_pasan_to_id & mc_id_to_pasan)
+    │       ├── MultipleChoice.jsx      # Komponen interaktif pilihan ganda (Pasan <-> Indonesia)
+    │       └── WordOrder.jsx           # Komponen interaktif susun kata dari bank balok kata
     └── Pages/
         ├── Welcome.jsx                 # Landing page terpusat dengan maskot, tagline, CTA adaptif, dan 3 kartu nilai
         ├── Auth/
         │   ├── Login.jsx               # Halaman masuk 2 kolom desktop / 1 kolom mobile
-        │   └── Register.jsx            # Halaman daftar Learner mandiri
+        │   └── Register.jsx            # Halaman daftar Pelajar mandiri
         ├── Admin/
         │   ├── Dashboard.jsx           # Pipeline status konten, tindakan prioritas, ringkasan aktivitas
-        │   ├── Units.jsx               # Daftar 5 Unit & 25 Lesson, tambah draf, ajukan validasi, terbitkan
-        │   ├── LessonBuilder.jsx       # Editor materi, kosakata, contoh, 4 tipe soal, dan pengurutan aktivitas
-        │   ├── Quizzes.jsx             # Pengelola Quiz Unit 15-20 soal dengan pemetaan primary_lesson_id
+        │   ├── Dictionary.jsx          # Kelola Kamus mandiri (tambah/ubah/hapus, ajukan validasi, urut abjad)
+        │   ├── Units.jsx               # Kurikulum & Unit akordeon, tambah/hapus Unit & Pelajaran, ringkasan Kuis
+        │   ├── LessonBuilder.jsx       # Editor 1 alur tunggal (identitas, materi, 4 tipe soal, Naik/Turun aktivitas)
+        │   ├── Quizzes.jsx             # Pengelola Kuis Unit 15-20 soal dengan pemetaan primary_lesson_id
         │   └── Validators.jsx          # Manajemen akun Validator (tambah & toggle aktif/nonaktif)
         ├── Validator/
-        │   ├── ReviewQueue.jsx         # Antrean konten menunggu validasi beserta filter status
+        │   ├── ReviewQueue.jsx         # Antrean konten menunggu tinjauan beserta filter status
         │   ├── ReviewDetail.jsx        # Pemeriksaan paket materi & kunci jawaban + tombol Setujui / Minta Revisi
         │   ├── ReviewHistory.jsx       # Riwayat keputusan validasi
         │   └── ReferenceDictionary.jsx # Kamus referensi seluruh kosakata lintas status
         ├── Preview/
         │   ├── PreviewPath.jsx         # Jalur pratinjau stateless dengan filter Semua Status vs Hanya Terbit
-        │   ├── PreviewLesson.jsx       # Simulasi pengerjaan Lesson tanpa simpan DB
-        │   └── PreviewQuiz.jsx         # Simulasi Quiz Unit + simulasi rekomendasi remedial di memori
+        │   ├── PreviewLesson.jsx       # Simulasi pengerjaan Pelajaran tanpa simpan DB
+        │   └── PreviewQuiz.jsx         # Simulasi Kuis Unit + simulasi rekomendasi remedial di memori
         └── Learner/
-            ├── LearningPath.jsx        # Jalur belajar zig-zag 5 Unit, node status, kartu remedial, rail kanan XP/Level
-            ├── LessonPlayer.jsx        # Pemutar Lesson (mode reguler & remedial) + umpan balik & hasil
-            ├── QuizPlayer.jsx          # Pemutar Quiz Unit 15-20 soal + hasil & rekomendasi remedial
+            ├── LearningPath.jsx        # Jalur belajar zig-zag per Unit, status butir, kartu remedial, rail kanan XP/Tingkat
+            ├── LessonPlayer.jsx        # Pemutar Pelajaran (mode reguler & remedial) + umpan balik & hasil
+            ├── QuizPlayer.jsx          # Pemutar Kuis Unit 15-20 soal + hasil & rekomendasi remedial
             ├── Dictionary.jsx          # Kamus real-time (debounced Inertia visit) khusus kosakata approved
-            ├── Leaderboard.jsx         # Podium 3 teratas dan peringkat Total XP
-            └── Profile.jsx             # Profil, level XP, lencana, riwayat quiz, riwayat XP, dan logout
+            └── Profile.jsx             # Profil, tingkat XP, lencana, riwayat kuis/XP, serta Papan Skor Top 5 di rightRail
 ```
 
 ### 2.5 Direktori `docs/`, `storage/`, dan `tests/`
@@ -301,12 +306,13 @@ tests/
 │   ├── RecommendationServiceTest.php           # Uji pengelompokan error, tie-breaker order_number, batas maks 3
 │   └── ScoringServiceTest.php                  # Uji penilaian 4 tipe soal termasuk skor parsial matching
 └── Feature/
-    ├── AdminContentManagementTest.php          # Uji CRUD builder, reorder, bump content_version, validasi 15-20 soal quiz, akun validator
+    ├── AdminContentManagementTest.php          # Uji CRUD unit/pelajaran, simpan materi+kosakata, 4 tipe soal, validasi 15-20 soal kuis, akun validator
     ├── AuthAndRbacTest.php                     # Uji halaman auth, registrasi learner+Unit 1, anti-eskalasi role, blokir 403, is_active
     ├── ContentValidationAndPreviewTest.php     # Uji siklus draft->pending_review->changes_requested->approved->published & preview stateless
+    ├── DictionaryManagementTest.php            # Uji Kamus mandiri: input Admin, validasi Validator, tampil abjad ke Pelajar, kosakata materi terpisah
     ├── ExampleTest.php                         # Uji HTTP GET /
     ├── FoundationSmokeTest.php                 # Uji migrasi & seeder awal
-    ├── GamificationAndLearnerPagesTest.php     # Uji kamus approved-only, leaderboard, dan profil Inertia props
+    ├── GamificationAndLearnerPagesTest.php     # Uji kamus approved-only, profil + papan skor maks 5 teratas, dan redirect /learner/papan-skor
     ├── LessonLearningAndSecurityTest.php       # Uji kelulusan >=75, ulangi latihan, XP sekali pakai, dan audit anti-bocor answer_key
     └── QuizAndRemedialTest.php                 # Uji gate 5 lesson, quiz gagal->3 remedial, pemblokiran ulang quiz, dan buka unit baru
 ```

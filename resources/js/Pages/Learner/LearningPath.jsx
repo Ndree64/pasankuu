@@ -17,7 +17,7 @@ function LessonNode({ unitOrder, lesson, index }) {
             return (
                 <Link
                     href={`/learner/lessons/${lesson.id}`}
-                    aria-label={`Ulangi Lesson ${unitOrder}.${lesson.order_number}: ${lesson.title} (Selesai)`}
+                    aria-label={`Ulangi Pelajaran ${unitOrder}.${lesson.order_number}: ${lesson.title} (Selesai)`}
                     className="w-[72px] h-[72px] rounded-full tactile-success flex items-center justify-center"
                 >
                     <Check className="w-8 h-8 text-white stroke-[2.75]" aria-hidden="true" />
@@ -33,7 +33,7 @@ function LessonNode({ unitOrder, lesson, index }) {
                     </span>
                     <Link
                         href={`/learner/lessons/${lesson.id}`}
-                        aria-label={`Mulai Lesson ${unitOrder}.${lesson.order_number}: ${lesson.title}`}
+                        aria-label={`Mulai Pelajaran ${unitOrder}.${lesson.order_number}: ${lesson.title}`}
                         className="w-[84px] h-[84px] rounded-full tactile-accent border-2 border-accent-border flex items-center justify-center"
                     >
                         <Play className="w-8 h-8 text-ink fill-ink ml-0.5" aria-hidden="true" />
@@ -45,7 +45,7 @@ function LessonNode({ unitOrder, lesson, index }) {
         if (status === 'unpublished') {
             return (
                 <div
-                    aria-label={`Lesson ${unitOrder}.${lesson.order_number}: Segera hadir (dalam validasi)`}
+                    aria-label={`Pelajaran ${unitOrder}.${lesson.order_number}: Segera hadir (dalam validasi)`}
                     className="w-[72px] h-[72px] rounded-full bg-surface-soft border-2 border-dashed border-border-control flex items-center justify-center text-ink-soft"
                 >
                     <Clock className="w-6 h-6" aria-hidden="true" />
@@ -55,7 +55,7 @@ function LessonNode({ unitOrder, lesson, index }) {
 
         return (
             <div
-                aria-label={`Lesson ${unitOrder}.${lesson.order_number}: Terkunci`}
+                aria-label={`Pelajaran ${unitOrder}.${lesson.order_number}: Terkunci`}
                 className="w-[72px] h-[72px] rounded-full tactile-locked flex items-center justify-center"
             >
                 <Lock className="w-6 h-6 text-ink-soft" aria-hidden="true" />
@@ -67,7 +67,7 @@ function LessonNode({ unitOrder, lesson, index }) {
         <div className={`flex flex-col items-center text-center max-w-[240px] ${offset}`}>
             {circleContent()}
             <p className="mt-2.5 text-xs font-bold text-ink-soft">
-                Lesson {unitOrder}.{lesson.order_number}
+                Pelajaran {unitOrder}.{lesson.order_number}
             </p>
             <p className="text-sm font-bold text-ink leading-snug">{lesson.title}</p>
             {status === 'unpublished' && (
@@ -90,7 +90,7 @@ function QuizNode({ unit }) {
             {status === 'active' ? (
                 <div className="flex flex-col items-center gap-2">
                     <span className="px-3 py-1 rounded-[8px] bg-surface border border-accent-border text-[11px] font-bold uppercase tracking-wider text-ink shadow-focal">
-                        QUIZ UNIT
+                        KUIS BAGIAN
                     </span>
                     <Link
                         href={`/learner/quizzes/${unit.id}`}
@@ -117,7 +117,7 @@ function QuizNode({ unit }) {
                 </div>
             )}
 
-            <p className="mt-2.5 text-xs font-bold text-ink-soft">Evaluasi Unit {unit.order_number}</p>
+            <p className="mt-2.5 text-xs font-bold text-ink-soft">Evaluasi Bagian {unit.order_number}</p>
             <p className="text-sm font-bold text-ink">{quiz.title}</p>
             {status === 'unpublished' && (
                 <span className="mt-1 text-xs text-ink-soft">Segera hadir (dalam validasi)</span>
@@ -138,7 +138,7 @@ export default function LearningPath({ units, summary }) {
                 <div className="flex items-center justify-between gap-2">
                     <div>
                         <p className="text-xs font-bold uppercase tracking-wider text-ink-soft">
-                            Level {summary.level.level}
+                            Tingkat {summary.level.level}
                         </p>
                         <h2 className="font-display text-lg font-bold text-ink">{summary.level.title}</h2>
                     </div>
@@ -151,12 +151,12 @@ export default function LearningPath({ units, summary }) {
                     value={summary.level.progress_percent}
                     max={100}
                     tone="accent"
-                    label="Progres menuju level berikutnya"
+                    label="Progres menuju tingkat berikutnya"
                 />
                 <p className="text-xs text-ink-soft">
                     {summary.level.next_level_xp
-                        ? `${summary.total_xp} / ${summary.level.next_level_xp} XP menuju level berikutnya`
-                        : 'Level tertinggi tercapai'}
+                        ? `${summary.total_xp} / ${summary.level.next_level_xp} XP menuju tingkat berikutnya`
+                        : 'Tingkat tertinggi tercapai'}
                 </p>
             </div>
 
@@ -166,10 +166,10 @@ export default function LearningPath({ units, summary }) {
                     value={summary.completed_lessons}
                     max={Math.max(1, summary.total_lessons)}
                     tone="success"
-                    label="Lesson terbit yang sudah lulus"
+                    label="Pelajaran terbit yang sudah lulus"
                 />
                 <p className="text-xs text-ink-soft">
-                    {summary.completed_lessons} dari {summary.total_lessons} lesson terbit selesai.
+                    {summary.completed_lessons} dari {summary.total_lessons} pelajaran terbit selesai.
                 </p>
                 <div className="pt-1">
                     <TactileButton variant="neutral" href="/learner/kamus" className="w-full min-h-11 text-sm">
@@ -191,7 +191,7 @@ export default function LearningPath({ units, summary }) {
                         Jalur Belajar Bahasa Pasan
                     </h1>
                     <p className="text-sm sm:text-[15px] text-ink-soft mt-1">
-                        Ikuti lesson secara berurutan, lalu taklukkan Quiz Unit untuk membuka unit berikutnya.
+                        Ikuti pelajaran secara berurutan, lalu taklukkan Kuis Bagian untuk membuka bagian berikutnya.
                     </p>
                 </div>
 
@@ -204,12 +204,12 @@ export default function LearningPath({ units, summary }) {
                     <div className="space-y-10">
                         {units.map((unit) => (
                             <section key={unit.id} className="space-y-6">
-                                {/* Unit Banner */}
+                                {/* Bagian Banner */}
                                 <div className="tactile-brand rounded-[20px] p-5 sm:p-6">
                                     <div className="flex flex-wrap items-start justify-between gap-3">
                                         <div className="space-y-1 max-w-xl">
                                             <p className="text-xs font-bold uppercase tracking-[0.08em] text-white/90">
-                                                UNIT {unit.order_number}
+                                                BAGIAN {unit.order_number}
                                             </p>
                                             <h2 className="font-display text-xl sm:text-[22px] font-bold text-white leading-snug">
                                                 {unit.title}
@@ -251,25 +251,25 @@ export default function LearningPath({ units, summary }) {
                                     <QuizNode unit={unit} />
                                 </div>
 
-                                {/* Kartu Remedial jika Quiz Unit gagal */}
+                                {/* Kartu Remedial jika Kuis Bagian gagal */}
                                 {unit.active_remedials?.length > 0 && (
                                     <div className="bg-accent-tint border-2 border-accent-border rounded-[20px] p-5 space-y-4">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <div className="flex items-center gap-2">
                                                 <AlertTriangle className="w-5 h-5 text-ink shrink-0" aria-hidden="true" />
                                                 <h3 className="font-display text-lg font-bold text-ink">
-                                                    Rekomendasi Remedial Unit {unit.order_number}
+                                                    Rekomendasi Remedial Bagian {unit.order_number}
                                                 </h3>
                                             </div>
                                             {unit.quiz?.latest_failed_score !== null && (
                                                 <span className="px-2.5 py-1 rounded-[8px] bg-surface border border-accent-border text-xs font-bold text-ink">
-                                                    Skor Quiz Terakhir: {unit.quiz.latest_failed_score} / 100
+                                                    Skor Kuis Terakhir: {unit.quiz.latest_failed_score} / 100
                                                 </span>
                                             )}
                                         </div>
 
                                         <p className="text-sm text-ink-soft">
-                                            Selesaikan lesson berikut dengan nilai minimal 75 untuk membuka kembali Quiz Unit {unit.order_number}.
+                                            Selesaikan pelajaran berikut dengan nilai minimal 75 untuk membuka kembali Kuis Bagian {unit.order_number}.
                                         </p>
 
                                         <div className="space-y-2.5">
@@ -280,10 +280,10 @@ export default function LearningPath({ units, summary }) {
                                                 >
                                                     <div>
                                                         <p className="text-xs font-bold text-ink-soft">
-                                                            Prioritas #{r.priority_order} | {r.error_count} kesalahan di quiz
+                                                            Prioritas #{r.priority_order} | {r.error_count} kesalahan di kuis
                                                         </p>
                                                         <p className="font-bold text-ink">
-                                                            Lesson {unit.order_number}.{r.lesson_order}: {r.lesson_title}
+                                                            Pelajaran {unit.order_number}.{r.lesson_order}: {r.lesson_title}
                                                         </p>
                                                     </div>
 

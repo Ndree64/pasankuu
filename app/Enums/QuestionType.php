@@ -4,8 +4,8 @@ namespace App\Enums;
 
 enum QuestionType: string
 {
-    case McPasanToId = 'mc_pasan_to_id';
-    case McIdToPasan = 'mc_id_to_pasan';
+    case MultipleChoice = 'multiple_choice';
+    case WordOrder = 'word_order';
     case Matching = 'matching';
     case FillBlank = 'fill_blank';
 }

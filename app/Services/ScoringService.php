@@ -17,9 +17,14 @@ class ScoringService
         $maxPoints = (float) $question->points;
 
         return match ($question->question_type) {
-            QuestionType::McPasanToId, QuestionType::McIdToPasan => $this->gradeSingleChoice(
+            QuestionType::MultipleChoice => $this->gradeSingleChoice(
                 $responseData['selected_option'] ?? null,
                 $answerKey['correct_option'] ?? null,
+                $maxPoints
+            ),
+            QuestionType::WordOrder => $this->gradeWordOrder(
+                $responseData['ordered_words'] ?? [],
+                $answerKey['correct_order'] ?? [],
                 $maxPoints
             ),
             QuestionType::FillBlank => $this->gradeSingleChoice(
@@ -47,6 +52,25 @@ class ScoringService
     private function gradeSingleChoice(mixed $selected, mixed $correct, float $maxPoints): array
     {
         $isCorrect = $selected !== null && $correct !== null && (string) $selected === (string) $correct;
+
+        return [
+            'is_correct' => $isCorrect,
+            'earned_points' => $isCorrect ? $maxPoints : 0.0,
+        ];
+    }
+
+    private function gradeWordOrder(mixed $givenOrder, mixed $expectedOrder, float $maxPoints): array
+    {
+        if (! is_array($givenOrder) || ! is_array($expectedOrder) || count($expectedOrder) === 0) {
+            return [
+                'is_correct' => false,
+                'earned_points' => 0.0,
+            ];
+        }
+
+        $normalizedGiven = array_values(array_map('strval', $givenOrder));
+        $normalizedExpected = array_values(array_map('strval', $expectedOrder));
+        $isCorrect = $normalizedGiven === $normalizedExpected;
 
         return [
             'is_correct' => $isCorrect,

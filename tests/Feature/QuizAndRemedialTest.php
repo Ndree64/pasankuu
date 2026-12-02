@@ -41,7 +41,7 @@ test('unit quiz requires all 5 lessons, blocks retake until remedials complete, 
             'is_required' => true,
         ]);
         $lq = $act->questions()->create([
-            'question_type' => QuestionType::McPasanToId,
+            'question_type' => QuestionType::MultipleChoice,
             'question_text' => 'Soal remedial',
             'question_data' => ['options' => [['id' => 'A', 'label' => 'Benar'], ['id' => 'B', 'label' => 'Salah']]],
             'points' => 10,
@@ -58,7 +58,7 @@ test('unit quiz requires all 5 lessons, blocks retake until remedials complete, 
         for ($i = 0; $i < 3; $i++) {
             $qq = $quiz->questions()->create([
                 'primary_lesson_id' => $lesson->id,
-                'question_type' => QuestionType::McPasanToId,
+                'question_type' => QuestionType::MultipleChoice,
                 'question_text' => "Quiz Q{$order}",
                 'question_data' => ['options' => [['id' => 'A', 'label' => 'Benar'], ['id' => 'B', 'label' => 'Salah']]],
                 'points' => 10,

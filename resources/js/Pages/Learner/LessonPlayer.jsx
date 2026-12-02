@@ -5,6 +5,7 @@ import FocusLayout from '../../Layouts/FocusLayout';
 import TactileButton from '../../Components/UI/TactileButton';
 import StatusBadge from '../../Components/UI/StatusBadge';
 import MultipleChoice from '../../Components/Questions/MultipleChoice';
+import WordOrder from '../../Components/Questions/WordOrder';
 import MatchingPairs from '../../Components/Questions/MatchingPairs';
 import FillBlank from '../../Components/Questions/FillBlank';
 import EmptyState from '../../Components/UI/EmptyState';
@@ -107,7 +108,9 @@ export default function LessonPlayer({
 
                 <p className="font-semibold text-base text-ink">{q.question_text}</p>
 
-                {q.question_type === 'matching' ? (
+                {q.question_type === 'word_order' ? (
+                    <WordOrder {...props} />
+                ) : q.question_type === 'matching' ? (
                     <MatchingPairs {...props} />
                 ) : q.question_type === 'fill_blank' ? (
                     <FillBlank {...props} />
@@ -174,8 +177,8 @@ export default function LessonPlayer({
 
             {totalSteps === 0 ? (
                 <EmptyState
-                    title="Materi lesson belum tersedia"
-                    description="Lesson ini belum memiliki aktivitas materi maupun latihan."
+                    title="Materi pelajaran belum tersedia"
+                    description="Pelajaran ini belum memiliki aktivitas materi maupun latihan."
                     actionLabel="Kembali ke Jalur Belajar"
                     actionHref="/learner"
                 />
@@ -184,7 +187,7 @@ export default function LessonPlayer({
                     <div className="text-center space-y-3">
                         <StatusBadge
                             status={lessonResult.status}
-                            labelOverride={lessonResult.status === 'passed' ? 'Lulus Lesson' : 'Belum Lulus (Min. 75)'}
+                            labelOverride={lessonResult.status === 'passed' ? 'Lulus Pelajaran' : 'Belum Lulus (Min. 75)'}
                         />
                         <h1 className="font-display text-4xl font-bold text-ink">
                             {lessonResult.score} / 100
@@ -244,7 +247,7 @@ export default function LessonPlayer({
                 <div className="space-y-6">
                     <div>
                         <p className="text-xs font-bold uppercase tracking-wider text-ink-soft">
-                            Unit {lesson.unit_order}: {lesson.unit_title} | Lesson {lesson.unit_order}.{lesson.order_number}
+                            Bagian {lesson.unit_order}: {lesson.unit_title} | Pelajaran {lesson.unit_order}.{lesson.order_number}
                         </p>
                         <h1 className="font-display text-2xl font-bold text-ink mt-1">{current.title}</h1>
                         {current.instruction && (
@@ -346,7 +349,7 @@ export default function LessonPlayer({
                                 disabled={!allCurrentQuestionsSubmitted || submitting}
                                 onClick={handleFinishLesson}
                             >
-                                Selesaikan Lesson
+                                Selesaikan Pelajaran
                             </TactileButton>
                         )}
                     </div>

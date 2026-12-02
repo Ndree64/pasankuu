@@ -71,7 +71,6 @@ pasanku/
 │   │   │   │   ├── LessonController.php
 │   │   │   │   ├── QuizController.php
 │   │   │   │   ├── DictionaryController.php
-│   │   │   │   ├── LeaderboardController.php
 │   │   │   │   └── ProfileController.php
 │   │   │   ├── Validator/
 │   │   │   │   ├── ReviewQueueController.php
@@ -83,17 +82,19 @@ pasanku/
 │   │   │   │   ├── UnitController.php
 │   │   │   │   ├── LessonBuilderController.php
 │   │   │   │   ├── QuizController.php
+│   │   │   │   ├── DictionaryController.php
 │   │   │   │   └── ValidatorManagementController.php
 │   │   │   └── PreviewController.php   # Mode Pratinjau stateless (Admin & Validator)
 │   │   ├── Middleware/
 │   │   │   ├── HandleInertiaRequests.php # Shared props (auth, role, totalXp, flash)
 │   │   │   └── EnsureUserHasRole.php     # Pemeriksaan peran & status is_active
-│   │   └── Requests/                   # Form Request validation per aksi
-│   ├── Models/                         # Eloquent Models (25 entitas tabel)
+│   │   └── Requests/                   # Form Request (SaveQuestionRequest, SaveVocabularyRequest, LoginRequest, RegisterRequest)
+│   ├── Models/                         # Eloquent Models (26 entitas tabel)
 │   ├── Policies/                       # Policy otorisasi (LessonPolicy, QuizPolicy, ReviewPolicy, dll.)
 │   └── Services/
 │       ├── AccessControlService.php    # Aturan akses Unit, Lesson berurutan, dan pemblokiran Quiz
 │       ├── ContentValidationService.php# Workflow pengajuan, review, publikasi, & content_version
+│       ├── DictionaryService.php       # CRUD entri kamus mandiri & alur validasi kamus
 │       ├── ScoringService.php          # Penilaian 4 tipe soal (termasuk penilaian parsial mencocokkan)
 │       ├── LearningService.php         # Percobaan lesson reguler/remedial, progres, & kelulusan
 │       ├── QuizService.php             # Percobaan quiz, penilaian, & pembukaan unit berikutnya
@@ -111,17 +112,18 @@ pasanku/
 │   │   ├── app.jsx                     # Entry point Inertia + React
 │   │   ├── Layouts/
 │   │   │   ├── GuestLayout.jsx         # Landing, Login, Register
-│   │   │   ├── AppLayout.jsx           # Navigasi responsif per peran (Bottom Nav 4 tab / Sidebar / Rail)
+│   │   │   ├── AppLayout.jsx           # Navigasi responsif per peran (Bottom Nav 3/4 tab / Sidebar / Rail kondisional)
 │   │   │   └── FocusLayout.jsx         # Kanvas fokus Lesson & Quiz (maks 960px, tanpa nav global)
 │   │   ├── Components/
-│   │   │   ├── UI/                     # TactileButton, WovenDivider, ProgressBar, PageSkeleton, EmptyState, ErrorState
-│   │   │   └── Questions/              # MultipleChoice, MatchingPairs, FillBlank
+│   │   │   ├── UI/                     # TactileButton, WovenDivider, ProgressBar, PageSkeleton, EmptyState, ErrorState, QuestionSummary
+│   │   │   ├── Admin/                  # QuestionEditor
+│   │   │   └── Questions/              # MultipleChoice, WordOrder, MatchingPairs, FillBlank
 │   │   └── Pages/
 │   │       ├── Welcome.jsx
 │   │       ├── Auth/                   # Login.jsx, Register.jsx
-│   │       ├── Learner/                # LearningPath, LessonPlayer, QuizPlayer, Dictionary, Leaderboard, Profile
+│   │       ├── Learner/                # LearningPath, LessonPlayer, QuizPlayer, Dictionary, Profile (+ Papan Skor Top 5)
 │   │       ├── Validator/              # ReviewQueue, ReviewDetail, ReviewHistory, ReferenceDictionary
-│   │       ├── Admin/                  # Dashboard, Units, LessonBuilder, Quizzes, Validators
+│   │       ├── Admin/                  # Dashboard, Units, LessonBuilder, Quizzes, Dictionary, Validators
 │   │       └── Preview/                # PreviewPath, PreviewLesson, PreviewQuiz
 │   └── views/
 │       └── app.blade.php               # Root HTML tunggal (@viteReactRefresh, @vite, @routes, @inertia)
@@ -142,7 +144,7 @@ Controller Laravel dibuat tipis (*thin controllers*): hanya memvalidasi perminta
 | --- | --- |
 | `AccessControlService` | Mengecek apakah Unit terbuka (`unit_unlocks`), apakah Lesson sebelumnya sudah lulus pada `content_version` aktif, dan apakah seluruh remedial terbaru sudah selesai sebelum memulai Quiz. |
 | `ContentValidationService` | Menangani transisi status (`draft` -> `pending_review` -> `approved`/`changes_requested` -> `published`), mengunci edit saat `pending_review`, dan menaikkan `content_version` ketika konten `published` diubah. |
-| `ScoringService` | Mengambil `answer_key` dari tabel terpisah, menilai **4 jenis soal** (`mc_pasan_to_id`, `mc_id_to_pasan`, `matching` dengan skor parsial, dan `fill_blank`), serta menghitung persentase nilai akhir. |
+| `ScoringService` | Mengambil `answer_key` dari tabel terpisah, menilai **4 jenis soal** (`multiple_choice`, `word_order`, `matching` dengan skor parsial, dan `fill_blank`), serta menghitung persentase nilai akhir. |
 | `LearningService` | Membuat `lesson_attempts` (reguler/remedial), menandai `lesson_activity_progress`, menyimpan `lesson_responses`, mengecek 3 syarat kelulusan lesson ($\ge 75$), dan memperbarui `remedial_assignments`. |
 | `QuizService` | Memulai `quiz_attempts`, memvalidasi seluruh soal terjawab, menghitung skor, membuka unit berikutnya jika lulus ($\ge 75$), atau memanggil `RecommendationService` jika gagal ($< 75$). |
 | `RecommendationService` | Mengelompokkan jawaban quiz salah berdasarkan `primary_lesson_id`, mengurutkan (`error_count DESC`, `lesson.order_number ASC`), dan membuat maksimal 3 baris `remedial_assignments`. |

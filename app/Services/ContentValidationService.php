@@ -17,7 +17,7 @@ class ContentValidationService
     {
         if ($model->status === ContentStatus::PendingReview) {
             throw ValidationException::withMessages([
-                'status' => 'Konten sedang dalam antrean review Validator dan terkunci dari perubahan.',
+                'status' => 'Konten sedang dalam antrean tinjauan Validator dan terkunci dari perubahan.',
             ]);
         }
     }
@@ -46,7 +46,7 @@ class ContentValidationService
     {
         if ($model->status === ContentStatus::PendingReview) {
             throw ValidationException::withMessages([
-                'status' => 'Konten sudah berada di antrean review.',
+                'status' => 'Konten sudah berada di antrean tinjauan.',
             ]);
         }
 
@@ -55,14 +55,14 @@ class ContentValidationService
             $count = $questions->count();
             if ($count < 15 || $count > 20) {
                 throw ValidationException::withMessages([
-                    'questions' => "Quiz Unit wajib memiliki 15 sampai 20 soal sebelum diajukan (saat ini: {$count} soal).",
+                    'questions' => "Kuis Bagian wajib memiliki 15 sampai 20 soal sebelum diajukan (saat ini: {$count} soal).",
                 ]);
             }
 
             $invalidLesson = $questions->first(fn ($q) => ! $q->primaryLesson || $q->primaryLesson->unit_id !== $model->unit_id);
             if ($invalidLesson) {
                 throw ValidationException::withMessages([
-                    'primary_lesson_id' => 'Setiap soal quiz wajib dipetakan ke satu lesson di unit yang sama.',
+                    'primary_lesson_id' => 'Setiap soal kuis wajib dipetakan ke satu pelajaran di bagian yang sama.',
                 ]);
             }
         }
@@ -89,7 +89,7 @@ class ContentValidationService
     {
         if ($model->status !== ContentStatus::PendingReview) {
             throw ValidationException::withMessages([
-                'status' => 'Hanya konten berstatus Menunggu Review yang pengajuannya dapat dibatalkan.',
+                'status' => 'Hanya konten berstatus Menunggu Tinjauan yang pengajuannya dapat dibatalkan.',
             ]);
         }
 
@@ -101,7 +101,7 @@ class ContentValidationService
                 ->where('status', ReviewStatus::Pending)
                 ->update([
                     'status' => ReviewStatus::ChangesRequested,
-                    'review_note' => 'Pengajuan review dibatalkan oleh Admin.',
+                    'review_note' => 'Pengajuan tinjauan dibatalkan oleh Admin.',
                     'reviewed_at' => now(),
                 ]);
 
@@ -115,7 +115,7 @@ class ContentValidationService
     {
         if ($review->status !== ReviewStatus::Pending) {
             throw ValidationException::withMessages([
-                'review' => 'Pengajuan review ini sudah diproses sebelumnya.',
+                'review' => 'Pengajuan tinjauan ini sudah diproses sebelumnya.',
             ]);
         }
 
@@ -140,7 +140,7 @@ class ContentValidationService
     {
         if ($review->status !== ReviewStatus::Pending) {
             throw ValidationException::withMessages([
-                'review' => 'Pengajuan review ini sudah diproses sebelumnya.',
+                'review' => 'Pengajuan tinjauan ini sudah diproses sebelumnya.',
             ]);
         }
 

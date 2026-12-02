@@ -3,8 +3,8 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Enums\ContentStatus;
-use App\Enums\QuestionType;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\SaveQuestionRequest;
 use App\Models\Lesson;
 use App\Models\QuizQuestion;
 use App\Models\Unit;
@@ -13,7 +13,6 @@ use App\Services\ContentValidationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -71,17 +70,17 @@ class QuizController extends Controller
         ]);
     }
 
-    public function storeQuestion(Request $request, UnitQuiz $quiz): RedirectResponse
+    public function storeQuestion(SaveQuestionRequest $request, UnitQuiz $quiz): RedirectResponse
     {
         $this->validationService->prepareForEdit($quiz);
 
         if ($quiz->questions()->count() >= 20) {
             return back()->withErrors([
-                'questions' => 'Quiz Unit maksimal memiliki 20 soal.',
+                'questions' => 'Kuis Bagian maksimal memiliki 20 soal.',
             ]);
         }
 
-        $validated = $this->validateQuizQuestion($request, $quiz->unit_id);
+        $validated = $request->validated();
 
         DB::transaction(function () use ($quiz, $validated) {
             $nextOrder = (int) $quiz->questions()->max('order_number') + 1;
@@ -100,15 +99,15 @@ class QuizController extends Controller
             ]);
         });
 
-        return back()->with('success', 'Soal quiz berhasil ditambahkan.');
+        return back()->with('success', 'Soal kuis berhasil ditambahkan.');
     }
 
-    public function updateQuestion(Request $request, QuizQuestion $question): RedirectResponse
+    public function updateQuestion(SaveQuestionRequest $request, QuizQuestion $question): RedirectResponse
     {
         $quiz = $question->quiz;
         $this->validationService->prepareForEdit($quiz);
 
-        $validated = $this->validateQuizQuestion($request, $quiz->unit_id);
+        $validated = $request->validated();
 
         DB::transaction(function () use ($question, $validated) {
             $question->update([
@@ -126,7 +125,7 @@ class QuizController extends Controller
             );
         });
 
-        return back()->with('success', 'Soal quiz berhasil diperbarui.');
+        return back()->with('success', 'Soal kuis berhasil diperbarui.');
     }
 
     public function destroyQuestion(QuizQuestion $question): RedirectResponse
@@ -134,46 +133,35 @@ class QuizController extends Controller
         $quiz = $question->quiz;
         $this->validationService->prepareForEdit($quiz);
 
-        $question->delete();
+        DB::transaction(function () use ($question, $quiz) {
+            $question->delete();
+            $remaining = $quiz->questions()->orderBy('order_number')->get();
+            foreach ($remaining as $index => $item) {
+                $item->update(['order_number' => $index + 1]);
+            }
+        });
 
-        return back()->with('success', 'Soal quiz berhasil dihapus.');
+        return back()->with('success', 'Soal kuis berhasil dihapus.');
     }
 
     public function submitReview(Request $request, UnitQuiz $quiz): RedirectResponse
     {
         $this->validationService->submitForReview($quiz, $request->user()->profile);
 
-        return back()->with('success', 'Quiz Unit berhasil diajukan ke antrean review Validator.');
+        return back()->with('success', 'Kuis Bagian berhasil diajukan ke antrean tinjauan Validator.');
     }
 
     public function cancelReview(UnitQuiz $quiz): RedirectResponse
     {
         $this->validationService->cancelReview($quiz);
 
-        return back()->with('success', 'Pengajuan review Quiz Unit dibatalkan.');
+        return back()->with('success', 'Pengajuan tinjauan Kuis Bagian dibatalkan.');
     }
 
     public function publish(UnitQuiz $quiz): RedirectResponse
     {
         $this->validationService->publish($quiz);
 
-        return back()->with('success', 'Quiz Unit berhasil diterbitkan ke Learner.');
-    }
-
-    private function validateQuizQuestion(Request $request, string $unitId): array
-    {
-        return $request->validate([
-            'primary_lesson_id' => [
-                'required',
-                'uuid',
-                Rule::exists('lessons', 'id')->where(fn ($q) => $q->where('unit_id', $unitId)),
-            ],
-            'question_type' => ['required', Rule::enum(QuestionType::class)],
-            'question_text' => ['required', 'string'],
-            'question_data' => ['required', 'array'],
-            'answer_key' => ['required', 'array'],
-            'explanation' => ['nullable', 'string'],
-            'points' => ['required', 'numeric', 'min:1', 'max:100'],
-        ]);
+        return back()->with('success', 'Kuis Bagian berhasil diterbitkan ke Pelajar.');
     }
 }

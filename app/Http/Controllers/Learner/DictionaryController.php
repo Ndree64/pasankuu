@@ -14,41 +14,43 @@ class DictionaryController extends Controller
     public function index(Request $request): Response
     {
         $q = trim((string) $request->query('q', ''));
-        $unitFilter = (string) $request->query('unit', 'all');
+        $letter = mb_strtoupper(trim((string) $request->query('letter', '')));
 
-        $query = Vocabulary::with('unit:id,title,order_number')
+        $approved = Vocabulary::dictionary()
             ->where('validation_status', ContentStatus::Approved)
-            ->orderBy('pasan_word');
+            ->get();
 
-        if ($q !== '') {
-            $query->where(function ($sub) use ($q) {
-                $sub->where('pasan_word', 'like', "%{$q}%")
-                    ->orWhere('indonesian_meaning', 'like', "%{$q}%");
-            });
-        }
+        $letters = $approved
+            ->map(fn (Vocabulary $v) => mb_strtoupper(mb_substr($v->pasan_word, 0, 1)))
+            ->unique()
+            ->sort()
+            ->values();
 
-        if (in_array($unitFilter, ['1', '2', '3'], true)) {
-            $orderNum = (int) $unitFilter;
-            $query->whereHas('unit', fn ($u) => $u->where('order_number', $orderNum));
-        } elseif ($unitFilter === '4-5') {
-            $query->whereHas('unit', fn ($u) => $u->whereIn('order_number', [4, 5]));
-        }
+        $vocabularies = $approved
+            ->filter(function (Vocabulary $v) use ($q, $letter) {
+                if ($letter !== '' && mb_strtoupper(mb_substr($v->pasan_word, 0, 1)) !== $letter) {
+                    return false;
+                }
 
-        $vocabularies = $query->get()->map(fn (Vocabulary $v) => [
-            'id' => $v->id,
-            'pasan_word' => $v->pasan_word,
-            'indonesian_meaning' => $v->indonesian_meaning,
-            'category' => $v->category,
-            'source_note' => $v->source_note,
-            'unit_title' => $v->unit?->title,
-            'unit_order' => $v->unit?->order_number,
-        ])->values();
+                return $q === ''
+                    || mb_stripos($v->pasan_word, $q) !== false
+                    || mb_stripos($v->indonesian_meaning, $q) !== false;
+            })
+            ->sortBy(fn (Vocabulary $v) => mb_strtolower($v->pasan_word))
+            ->map(fn (Vocabulary $v) => [
+                'id' => $v->id,
+                'pasan_word' => $v->pasan_word,
+                'indonesian_meaning' => $v->indonesian_meaning,
+                'source_note' => $v->source_note,
+            ])
+            ->values();
 
         return Inertia::render('Learner/Dictionary', [
             'vocabularies' => $vocabularies,
+            'letters' => $letters,
             'filters' => [
                 'q' => $q,
-                'unit' => $unitFilter,
+                'letter' => $letter,
             ],
         ]);
     }

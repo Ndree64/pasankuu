@@ -114,19 +114,14 @@ flowchart TD
 ## 5. Alur Fitur Pendukung Learner
 
 ### 5.1 Kamus (`/learner/kamus`)
-1. Learner membuka tab `Kamus`.
-2. Mengetik kata Bahasa Pasan atau Bahasa Indonesia di kolom pencarian (*debounce* React memicu `router.get` dengan `preserveState: true, replace: true`) dan/atau memilih chip filter unit (`Semua`, `Unit 1`, `Unit 2`, `Unit 3`, `Unit 4-5`).
-3. Sistem menampilkan kartu kosakata tervalidasi beserta arti, kategori, contoh kalimat, dan catatan bahasa.
+1. Admin menginput entri di `/admin/kamus` (kata Pasan, arti, catatan sumber) lalu mengajukannya. Validator menyetujui atau meminta revisi di `/validator/kamus`. Mengubah entri yang sudah disetujui mengembalikannya ke `draft`.
+2. Pelajar membuka menu `Kamus` dan mengetik kata Bahasa Pasan atau Bahasa Indonesia di kolom pencarian (*debounce* React memicu `router.get` dengan `preserveState: true, replace: true`), dan/atau memilih chip huruf awal.
+3. Sistem menampilkan kartu entri tervalidasi urut abjad beserta arti dan catatan sumber. Kosakata pada materi pelajaran tidak otomatis masuk kamus.
 
-### 5.2 Papan Skor (`/learner/papan-skor`)
-1. Learner membuka tab `Papan Skor`.
-2. Sistem menampilkan podium 3 teratas dan daftar peringkat berdasarkan akumulasi Total XP.
-3. Baris Learner yang sedang login disorot dengan latar `--color-surface-highlight`.
-
-### 5.3 Profil (`/learner/profil`)
-1. Learner membuka tab `Profil`.
-2. Melihat identitas, kartu Level & progres XP, daftar Lencana (`Badge`), riwayat percobaan Quiz Unit, dan riwayat transaksi XP.
-3. Dapat menekan tombol `Keluar` (`router.post('/logout')`) untuk mengakhiri sesi.
+### 5.2 Profil & Papan Skor (`/learner/profil`)
+1. Pelajar membuka tab `Profil` (rute lama `/learner/papan-skor` dialihkan ke `/learner/profil`).
+2. Pada kolom utama melihat identitas, kartu Tingkat & progres XP, daftar Lencana (`Badge`), riwayat percobaan Kuis Unit, riwayat transaksi XP, dan tombol `Keluar` (`router.post('/logout')`).
+3. Pada kolom kanan (`rightRail`) melihat **Papan Skor (maksimal 5 teratas)** berdasarkan akumulasi Total XP, disertai baris peringkat pribadi apabila berada di luar 5 besar.
 
 ---
 

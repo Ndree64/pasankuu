@@ -63,7 +63,7 @@ class QuizService
     {
         if ($attempt->status !== AttemptStatus::InProgress) {
             throw ValidationException::withMessages([
-                'attempt' => 'Percobaan quiz ini sudah selesai.',
+                'attempt' => 'Percobaan kuis ini sudah selesai.',
             ]);
         }
 
@@ -77,7 +77,7 @@ class QuizService
                 $item = $mappedInput->get($question->id);
                 if (! $item || empty($item['response_data'])) {
                     throw ValidationException::withMessages([
-                        'responses' => 'Semua soal quiz wajib dijawab sebelum dikirim.',
+                        'responses' => 'Semua soal kuis wajib dijawab sebelum dikirim.',
                     ]);
                 }
             }

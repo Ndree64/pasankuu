@@ -80,7 +80,7 @@ test('preview mode is stateless and writes no learner progress, attempts, remedi
         'is_required' => true,
     ]);
     $question = $activity->questions()->create([
-        'question_type' => QuestionType::McPasanToId,
+        'question_type' => QuestionType::MultipleChoice,
         'question_text' => 'Pertanyaan Pratinjau',
         'question_data' => ['options' => [['id' => 'A', 'label' => 'Ya']]],
         'points' => 10,

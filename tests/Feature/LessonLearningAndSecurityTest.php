@@ -50,7 +50,7 @@ test('unpublished lessons are hidden from learner and answer keys never appear i
         'is_required' => true,
     ]);
     $question = $exAct->questions()->create([
-        'question_type' => QuestionType::McPasanToId,
+        'question_type' => QuestionType::MultipleChoice,
         'question_text' => 'Pilih opsi rahasia',
         'question_data' => ['options' => [['id' => 'A', 'label' => 'Salah'], ['id' => 'B', 'label' => 'Benar']]],
         'explanation' => 'Pembahasan rahasia',
@@ -58,6 +58,22 @@ test('unpublished lessons are hidden from learner and answer keys never appear i
         'order_number' => 1,
     ]);
     $question->answerKey()->create(['answer_key' => ['correct_option' => 'B', 'secret_marker' => 'DO_NOT_LEAK']]);
+
+    $wordOrderQuestion = $exAct->questions()->create([
+        'question_type' => QuestionType::WordOrder,
+        'question_text' => 'Susun kata rahasia',
+        'question_data' => [
+            'words' => [
+                ['id' => 'W1', 'text' => 'ren'],
+                ['id' => 'W2', 'text' => "ya'"],
+                ['id' => 'W3', 'text' => 'kumu'],
+            ],
+        ],
+        'explanation' => 'Pembahasan susun kata',
+        'points' => 10,
+        'order_number' => 2,
+    ]);
+    $wordOrderQuestion->answerKey()->create(['answer_key' => ['correct_order' => ['W2', 'W1']]]);
     $lesson1->update(['status' => ContentStatus::Published]);
 
     $response = $this->get("/learner/lessons/{$lesson1->id}");
@@ -66,10 +82,13 @@ test('unpublished lessons are hidden from learner and answer keys never appear i
         ->missing('activities.0.questions.0.answer_key')
         ->missing('activities.1.questions.0.answer_key')
         ->missing('activities.1.questions.0.explanation')
+        ->missing('activities.1.questions.1.answer_key')
+        ->missing('activities.1.questions.1.explanation')
     );
 
     expect($response->getContent())->not->toContain('DO_NOT_LEAK');
     expect($response->getContent())->not->toContain('correct_option');
+    expect($response->getContent())->not->toContain('correct_order');
 
     // Attempt 1: fail (< 75) -> 0 XP
     $attemptId = LessonAttempt::firstOrFail()->id;
@@ -78,6 +97,11 @@ test('unpublished lessons are hidden from learner and answer keys never appear i
         'attempt_id' => $attemptId,
         'question_id' => $question->id,
         'response_data' => ['selected_option' => 'A'],
+    ]);
+    $this->post("/learner/lessons/{$lesson1->id}/responses", [
+        'attempt_id' => $attemptId,
+        'question_id' => $wordOrderQuestion->id,
+        'response_data' => ['ordered_words' => ['W1', 'W2']],
     ]);
     $this->post("/learner/lessons/{$lesson1->id}/finish", ['attempt_id' => $attemptId])
         ->assertSessionHas('lesson_result', fn ($res) => $res['status'] === 'failed' && $res['xp_awarded'] === 0);
@@ -90,6 +114,11 @@ test('unpublished lessons are hidden from learner and answer keys never appear i
         'question_id' => $question->id,
         'response_data' => ['selected_option' => 'B'],
     ]);
+    $this->post("/learner/lessons/{$lesson1->id}/responses", [
+        'attempt_id' => $attempt2Id,
+        'question_id' => $wordOrderQuestion->id,
+        'response_data' => ['ordered_words' => ['W2', 'W1']],
+    ]);
     $this->post("/learner/lessons/{$lesson1->id}/finish", ['attempt_id' => $attempt2Id])
         ->assertSessionHas('lesson_result', fn ($res) => $res['status'] === 'passed' && $res['xp_awarded'] === 10);
 
@@ -100,6 +129,11 @@ test('unpublished lessons are hidden from learner and answer keys never appear i
         'attempt_id' => $attempt3Id,
         'question_id' => $question->id,
         'response_data' => ['selected_option' => 'B'],
+    ]);
+    $this->post("/learner/lessons/{$lesson1->id}/responses", [
+        'attempt_id' => $attempt3Id,
+        'question_id' => $wordOrderQuestion->id,
+        'response_data' => ['ordered_words' => ['W2', 'W1']],
     ]);
     $this->post("/learner/lessons/{$lesson1->id}/finish", ['attempt_id' => $attempt3Id])
         ->assertSessionHas('lesson_result', fn ($res) => $res['status'] === 'passed' && $res['xp_awarded'] === 0);

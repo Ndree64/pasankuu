@@ -32,7 +32,7 @@ export default function Welcome() {
                 </h1>
 
                 <p className="text-[15px] sm:text-base text-ink-soft leading-relaxed max-w-xl mt-3">
-                    Pelajaran singkat, latihan interaktif, evaluasi unit, dan rekomendasi remedial adaptif untuk pemula Bahasa Pasan di Ratahan.
+                    Pelajaran singkat, latihan interaktif, evaluasi bagian, dan rekomendasi remedial adaptif untuk pemula Bahasa Pasan di Ratahan.
                 </p>
 
                 <div className="my-5">
@@ -73,9 +73,9 @@ export default function Welcome() {
                         <div className="w-10 h-10 rounded-[12px] bg-brand-tint border border-border-subtle flex items-center justify-center text-brand">
                             <BookOpen className="w-5 h-5" aria-hidden="true" />
                         </div>
-                        <h2 className="font-display text-lg font-bold text-ink">Microlearning Bertahap</h2>
+                        <h2 className="font-display text-lg font-bold text-ink">Pembelajaran Bertahap</h2>
                         <p className="text-sm text-ink-soft leading-relaxed">
-                            5 unit dengan 25 lesson singkat yang langsung dipraktikkan lewat latihan.
+                            Materi per bagian dengan pelajaran singkat yang langsung dipraktikkan lewat latihan.
                         </p>
                     </div>
 
@@ -85,7 +85,7 @@ export default function Welcome() {
                         </div>
                         <h2 className="font-display text-lg font-bold text-ink">Remedial Adaptif</h2>
                         <p className="text-sm text-ink-soft leading-relaxed">
-                            Analisis otomatis kesalahan quiz unit untuk merekomendasikan lesson prioritas.
+                            Analisis otomatis kesalahan kuis bagian untuk merekomendasikan pelajaran prioritas.
                         </p>
                     </div>
 
@@ -95,7 +95,7 @@ export default function Welcome() {
                         </div>
                         <h2 className="font-display text-lg font-bold text-ink">Tervalidasi Penutur</h2>
                         <p className="text-sm text-ink-soft leading-relaxed">
-                            Kosakata dan kunci jawaban diperiksa Validator sebelum terbit ke Learner.
+                            Kosakata dan kunci jawaban diperiksa Validator sebelum terbit ke Pelajar.
                         </p>
                     </div>
                 </div>

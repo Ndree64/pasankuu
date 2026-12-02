@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import {
     Lock,
     ArrowUp,
@@ -12,6 +12,7 @@ import {
     RotateCcw,
     BookOpen,
     HelpCircle,
+    AlertCircle,
 } from 'lucide-react';
 import AppLayout from '../../Layouts/AppLayout';
 import StatusBadge from '../../Components/UI/StatusBadge';
@@ -22,23 +23,90 @@ import QuestionEditor from '../../Components/Admin/QuestionEditor';
 
 function MaterialEditor({ activity, disabled }) {
     const initial = activity.material || {};
-    const [content, setContent] = useState(initial.content || '');
-    const [explanation, setExplanation] = useState(initial.explanation || '');
-    const [vocabularies, setVocabularies] = useState(initial.vocabularies || []);
-    const [examples, setExamples] = useState(initial.examples || []);
+    const form = useForm({
+        title: activity.title || '',
+        instruction: activity.instruction || '',
+        content: initial.content || '',
+        explanation: initial.explanation || '',
+        estimated_duration: initial.estimated_duration ?? 60,
+        vocabularies: (initial.vocabularies || []).map((v) => ({
+            pasan_word: v.pasan_word || '',
+            indonesian_meaning: v.indonesian_meaning || '',
+            category: v.category || '',
+            source_note: v.source_note || '',
+        })),
+        examples: (initial.examples || []).map((ex) => ({
+            pasan_text: ex.pasan_text || '',
+            indonesian_translation: ex.indonesian_translation || '',
+        })),
+    });
+
+    const materialErrors = Object.entries(form.errors).filter(([, msg]) => Boolean(msg));
 
     const handleSave = (e) => {
         e.preventDefault();
-        router.put(`/admin/activities/${activity.id}/material`, {
-            content,
-            explanation,
-            vocabularies,
-            examples,
-        });
+        form.put(`/admin/activities/${activity.id}/material`);
     };
 
     return (
         <form onSubmit={handleSave} className="space-y-4 pt-3 border-t border-border-subtle">
+            {materialErrors.length > 0 && (
+                <div role="alert" className="p-3 rounded-[12px] bg-brand-tint border border-brand text-xs font-semibold text-brand space-y-1">
+                    {materialErrors.map(([key, msg]) => (
+                        <div key={key} className="flex items-start gap-2">
+                            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>{msg}</span>
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className="sm:col-span-3">
+                    <label htmlFor={`mat_title_${activity.id}`} className="block text-sm font-semibold text-ink mb-1">
+                        Judul Aktivitas Materi
+                    </label>
+                    <input
+                        id={`mat_title_${activity.id}`}
+                        type="text"
+                        value={form.data.title}
+                        disabled={disabled}
+                        onChange={(e) => form.setData('title', e.target.value)}
+                        className="w-full h-11 px-3 rounded-[12px] border border-border-control bg-surface text-sm"
+                        required
+                    />
+                </div>
+                <div>
+                    <label htmlFor={`dur_${activity.id}`} className="block text-sm font-semibold text-ink mb-1">
+                        Estimasi (detik)
+                    </label>
+                    <input
+                        id={`dur_${activity.id}`}
+                        type="number"
+                        min={10}
+                        value={form.data.estimated_duration}
+                        disabled={disabled}
+                        onChange={(e) => form.setData('estimated_duration', Number(e.target.value) || 60)}
+                        className="w-full h-11 px-3 rounded-[12px] border border-border-control bg-surface text-sm"
+                    />
+                </div>
+            </div>
+
+            <div>
+                <label htmlFor={`inst_${activity.id}`} className="block text-sm font-semibold text-ink mb-1">
+                    Instruksi Belajar (opsional)
+                </label>
+                <input
+                    id={`inst_${activity.id}`}
+                    type="text"
+                    value={form.data.instruction}
+                    disabled={disabled}
+                    onChange={(e) => form.setData('instruction', e.target.value)}
+                    placeholder="Arahan singkat sebelum Pelajar membaca materi"
+                    className="w-full h-11 px-3 rounded-[12px] border border-border-control bg-surface text-sm"
+                />
+            </div>
+
             <div>
                 <label htmlFor={`content_${activity.id}`} className="block text-sm font-semibold text-ink mb-1">
                     Isi Materi Singkat
@@ -46,9 +114,9 @@ function MaterialEditor({ activity, disabled }) {
                 <textarea
                     id={`content_${activity.id}`}
                     rows={3}
-                    value={content}
+                    value={form.data.content}
                     disabled={disabled}
-                    onChange={(e) => setContent(e.target.value)}
+                    onChange={(e) => form.setData('content', e.target.value)}
                     placeholder="Tuliskan penjelasan materi singkat Bahasa Pasan"
                     className="w-full p-3 rounded-[12px] border border-border-control bg-surface text-sm"
                     required
@@ -62,9 +130,9 @@ function MaterialEditor({ activity, disabled }) {
                 <input
                     id={`exp_${activity.id}`}
                     type="text"
-                    value={explanation}
+                    value={form.data.explanation}
                     disabled={disabled}
-                    onChange={(e) => setExplanation(e.target.value)}
+                    onChange={(e) => form.setData('explanation', e.target.value)}
                     placeholder="Catatan penggunaan atau konteks budaya"
                     className="w-full h-11 px-3 rounded-[12px] border border-border-control bg-surface text-sm"
                 />
@@ -78,9 +146,9 @@ function MaterialEditor({ activity, disabled }) {
                         type="button"
                         disabled={disabled}
                         onClick={() =>
-                            setVocabularies([
-                                ...vocabularies,
-                                { pasan_word: '', indonesian_meaning: '', category: '' },
+                            form.setData('vocabularies', [
+                                ...form.data.vocabularies,
+                                { pasan_word: '', indonesian_meaning: '', category: '', source_note: '' },
                             ])
                         }
                         className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[12px] border border-border-control bg-surface text-xs font-bold"
@@ -89,19 +157,19 @@ function MaterialEditor({ activity, disabled }) {
                         Tambah Kosakata
                     </button>
                 </div>
-                {vocabularies.map((v, idx) => (
+                {form.data.vocabularies.map((v, idx) => (
                     <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                         <input
                             type="text"
                             value={v.pasan_word}
                             disabled={disabled}
                             onChange={(e) => {
-                                const next = [...vocabularies];
+                                const next = [...form.data.vocabularies];
                                 next[idx] = { ...v, pasan_word: e.target.value };
-                                setVocabularies(next);
+                                form.setData('vocabularies', next);
                             }}
                             placeholder="Kata Bahasa Pasan"
-                            className="sm:col-span-4 h-11 px-3 rounded-[10px] border border-border-control bg-surface text-sm"
+                            className="sm:col-span-3 h-11 px-3 rounded-[10px] border border-border-control bg-surface text-sm"
                             required
                         />
                         <input
@@ -109,12 +177,12 @@ function MaterialEditor({ activity, disabled }) {
                             value={v.indonesian_meaning}
                             disabled={disabled}
                             onChange={(e) => {
-                                const next = [...vocabularies];
+                                const next = [...form.data.vocabularies];
                                 next[idx] = { ...v, indonesian_meaning: e.target.value };
-                                setVocabularies(next);
+                                form.setData('vocabularies', next);
                             }}
                             placeholder="Arti Bahasa Indonesia"
-                            className="sm:col-span-5 h-11 px-3 rounded-[10px] border border-border-control bg-surface text-sm"
+                            className="sm:col-span-4 h-11 px-3 rounded-[10px] border border-border-control bg-surface text-sm"
                             required
                         />
                         <input
@@ -122,17 +190,29 @@ function MaterialEditor({ activity, disabled }) {
                             value={v.category || ''}
                             disabled={disabled}
                             onChange={(e) => {
-                                const next = [...vocabularies];
+                                const next = [...form.data.vocabularies];
                                 next[idx] = { ...v, category: e.target.value };
-                                setVocabularies(next);
+                                form.setData('vocabularies', next);
                             }}
                             placeholder="Kategori"
+                            className="sm:col-span-2 h-11 px-3 rounded-[10px] border border-border-control bg-surface text-sm"
+                        />
+                        <input
+                            type="text"
+                            value={v.source_note || ''}
+                            disabled={disabled}
+                            onChange={(e) => {
+                                const next = [...form.data.vocabularies];
+                                next[idx] = { ...v, source_note: e.target.value };
+                                form.setData('vocabularies', next);
+                            }}
+                            placeholder="Catatan sumber (opsional)"
                             className="sm:col-span-2 h-11 px-3 rounded-[10px] border border-border-control bg-surface text-sm"
                         />
                         <button
                             type="button"
                             disabled={disabled}
-                            onClick={() => setVocabularies(vocabularies.filter((_, i) => i !== idx))}
+                            onClick={() => form.setData('vocabularies', form.data.vocabularies.filter((_, i) => i !== idx))}
                             aria-label="Hapus kosakata"
                             className="sm:col-span-1 min-h-11 flex items-center justify-center text-brand"
                         >
@@ -150,7 +230,7 @@ function MaterialEditor({ activity, disabled }) {
                         type="button"
                         disabled={disabled}
                         onClick={() =>
-                            setExamples([...examples, { pasan_text: '', indonesian_translation: '' }])
+                            form.setData('examples', [...form.data.examples, { pasan_text: '', indonesian_translation: '' }])
                         }
                         className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[12px] border border-border-control bg-surface text-xs font-bold"
                     >
@@ -158,16 +238,16 @@ function MaterialEditor({ activity, disabled }) {
                         Tambah Contoh
                     </button>
                 </div>
-                {examples.map((ex, idx) => (
+                {form.data.examples.map((ex, idx) => (
                     <div key={idx} className="grid grid-cols-1 sm:grid-cols-11 gap-2 items-center">
                         <input
                             type="text"
                             value={ex.pasan_text}
                             disabled={disabled}
                             onChange={(e) => {
-                                const next = [...examples];
+                                const next = [...form.data.examples];
                                 next[idx] = { ...ex, pasan_text: e.target.value };
-                                setExamples(next);
+                                form.setData('examples', next);
                             }}
                             placeholder="Kalimat Bahasa Pasan"
                             className="sm:col-span-5 h-11 px-3 rounded-[10px] border border-border-control bg-surface text-sm"
@@ -178,9 +258,9 @@ function MaterialEditor({ activity, disabled }) {
                             value={ex.indonesian_translation}
                             disabled={disabled}
                             onChange={(e) => {
-                                const next = [...examples];
+                                const next = [...form.data.examples];
                                 next[idx] = { ...ex, indonesian_translation: e.target.value };
-                                setExamples(next);
+                                form.setData('examples', next);
                             }}
                             placeholder="Terjemahan Bahasa Indonesia"
                             className="sm:col-span-5 h-11 px-3 rounded-[10px] border border-border-control bg-surface text-sm"
@@ -189,7 +269,7 @@ function MaterialEditor({ activity, disabled }) {
                         <button
                             type="button"
                             disabled={disabled}
-                            onClick={() => setExamples(examples.filter((_, i) => i !== idx))}
+                            onClick={() => form.setData('examples', form.data.examples.filter((_, i) => i !== idx))}
                             aria-label="Hapus contoh kalimat"
                             className="sm:col-span-1 min-h-11 flex items-center justify-center text-brand"
                         >
@@ -200,8 +280,63 @@ function MaterialEditor({ activity, disabled }) {
             </div>
 
             <div className="flex justify-end">
-                <TactileButton type="submit" variant="brand" disabled={disabled}>
-                    Simpan Materi
+                <TactileButton type="submit" variant="brand" disabled={disabled || form.processing}>
+                    {form.processing ? 'Menyimpan...' : 'Simpan Materi'}
+                </TactileButton>
+            </div>
+        </form>
+    );
+}
+
+function AddActivityForm({ lessonId, disabled, form }) {
+    return (
+        <form
+            onSubmit={(e) => {
+                e.preventDefault();
+                form.post(`/admin/lessons/${lessonId}/activities`, {
+                    preserveScroll: true,
+                    onSuccess: () => form.reset('title', 'instruction'),
+                });
+            }}
+            className="bg-surface border border-border-subtle rounded-[16px] p-5 space-y-3"
+        >
+            <h3 className="font-display text-lg font-bold text-ink">Tambah Aktivitas Baru</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                    <label htmlFor="act_type" className="block text-xs font-semibold text-ink mb-1">
+                        Jenis Aktivitas
+                    </label>
+                    <select
+                        id="act_type"
+                        value={form.data.activity_type}
+                        disabled={disabled}
+                        onChange={(e) => form.setData('activity_type', e.target.value)}
+                        className="w-full h-11 px-3 rounded-[12px] border border-border-control bg-surface text-sm"
+                    >
+                        <option value="material">Materi Singkat</option>
+                        <option value="exercise">Latihan Interaktif</option>
+                    </select>
+                </div>
+                <div className="sm:col-span-2">
+                    <label htmlFor="act_title" className="block text-xs font-semibold text-ink mb-1">
+                        Judul Aktivitas
+                    </label>
+                    <input
+                        id="act_title"
+                        type="text"
+                        value={form.data.title}
+                        disabled={disabled}
+                        onChange={(e) => form.setData('title', e.target.value)}
+                        placeholder="Contoh: Pengenalan Sapaan Pagi"
+                        className="w-full h-11 px-3 rounded-[12px] border border-border-control bg-surface text-sm"
+                        required
+                    />
+                </div>
+            </div>
+            <div className="flex justify-end">
+                <TactileButton type="submit" variant="brand" disabled={disabled || form.processing}>
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    <span>{form.processing ? 'Menambahkan...' : 'Tambah Aktivitas'}</span>
                 </TactileButton>
             </div>
         </form>
@@ -209,7 +344,7 @@ function MaterialEditor({ activity, disabled }) {
 }
 
 export default function LessonBuilder({ lesson, activities, is_locked, reviews }) {
-    const [activeTab, setActiveTab] = useState('content');
+    const { errors } = usePage().props;
     const [addingQuestionFor, setAddingQuestionFor] = useState(null);
     const [editingQuestion, setEditingQuestion] = useState(null);
 
@@ -238,7 +373,7 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
 
     return (
         <AppLayout>
-            <Head title={`Builder: ${lesson.title}`} />
+            <Head title={`Kelola Pelajaran: ${lesson.title}`} />
 
             <div className="space-y-6">
                 <Link
@@ -246,13 +381,13 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
                     className="inline-flex items-center gap-1.5 min-h-11 text-sm font-bold text-ink-soft hover:text-ink"
                 >
                     <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                    <span>Kembali ke Daftar Unit & Lesson</span>
+                    <span>Kembali ke Daftar Bagian & Pelajaran</span>
                 </Link>
 
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
                         <p className="text-xs font-bold uppercase tracking-wider text-ink-soft">
-                            Unit {lesson.unit_order}: {lesson.unit_title} / Lesson {lesson.unit_order}.{lesson.order_number} (v{lesson.content_version})
+                            Bagian {lesson.unit_order}: {lesson.unit_title} / Pelajaran {lesson.unit_order}.{lesson.order_number} (v{lesson.content_version})
                         </p>
                         <div className="flex flex-wrap items-center gap-2.5 mt-1">
                             <h1 className="font-display text-2xl font-bold text-ink">{lesson.title}</h1>
@@ -285,7 +420,7 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
                                 onClick={() => router.post(`/admin/lessons/${lesson.id}/publish`)}
                             >
                                 <Globe className="w-4 h-4" aria-hidden="true" />
-                                <span>Terbitkan Lesson</span>
+                                <span>Terbitkan Pelajaran</span>
                             </TactileButton>
                         )}
                     </div>
@@ -295,14 +430,14 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
                     <div className="bg-accent-tint border-2 border-accent-border rounded-[16px] p-4 flex items-center gap-3">
                         <Lock className="w-5 h-5 text-ink shrink-0" aria-hidden="true" />
                         <p className="text-sm font-semibold text-ink">
-                            Lesson sedang berstatus Menunggu Review dan terkunci dari perubahan hingga Validator memberi keputusan atau pengajuan dibatalkan.
+                            Pelajaran sedang berstatus Menunggu Tinjauan dan terkunci dari perubahan hingga Validator memberi keputusan atau pengajuan dibatalkan.
                         </p>
                     </div>
                 )}
 
                 {lesson.status === 'published' && (
                     <div className="bg-surface-soft border border-border-control rounded-[16px] p-4 text-sm text-ink-soft">
-                        Catatan: mengubah lesson berstatus Terbit akan menaikkan versi konten otomatis dan mengembalikan status ke Draf untuk validasi ulang.
+                        Catatan: mengubah pelajaran berstatus Terbit akan menaikkan versi konten otomatis dan mengembalikan status ke Draf untuk validasi ulang.
                     </div>
                 )}
 
@@ -313,34 +448,7 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
                     </div>
                 )}
 
-                {/* Tabs */}
-                <div role="tablist" className="flex gap-2 border-b border-border-subtle pb-2">
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={activeTab === 'content'}
-                        onClick={() => setActiveTab('content')}
-                        className={`min-h-11 px-4 rounded-[12px] text-sm font-bold ${
-                            activeTab === 'content' ? 'bg-brand text-white' : 'bg-surface text-ink-soft border border-border-control'
-                        }`}
-                    >
-                        Edit Materi & Soal
-                    </button>
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={activeTab === 'order'}
-                        onClick={() => setActiveTab('order')}
-                        className={`min-h-11 px-4 rounded-[12px] text-sm font-bold ${
-                            activeTab === 'order' ? 'bg-brand text-white' : 'bg-surface text-ink-soft border border-border-control'
-                        }`}
-                    >
-                        Urutan Aktivitas ({activities.length})
-                    </button>
-                </div>
-
-                {activeTab === 'content' && (
-                    <div className="space-y-6">
+                <div className="space-y-6">
                         <form
                             onSubmit={(e) => {
                                 e.preventDefault();
@@ -348,11 +456,11 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
                             }}
                             className="bg-surface border border-border-subtle rounded-[16px] p-5 space-y-4"
                         >
-                            <h2 className="font-display text-lg font-bold text-ink">Identitas Lesson</h2>
+                            <h2 className="font-display text-lg font-bold text-ink">Identitas Pelajaran</h2>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
                                     <label htmlFor="lesson_title" className="block text-sm font-semibold text-ink mb-1">
-                                        Judul Lesson
+                                        Judul Pelajaran
                                     </label>
                                     <input
                                         id="lesson_title"
@@ -400,15 +508,14 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
 
                         {activities.length === 0 ? (
                             <EmptyState
-                                title="Lesson belum memiliki aktivitas"
-                                description="Tambahkan aktivitas Materi Singkat atau Latihan Interaktif pada tab Urutan Aktivitas."
-                                actionLabel="Buka Tab Urutan Aktivitas"
-                                onAction={() => setActiveTab('order')}
+                                title="Pelajaran belum memiliki aktivitas"
+                                description="Gunakan formulir Tambah Aktivitas Baru di bawah untuk menambahkan Materi Singkat atau Latihan Interaktif."
                             />
                         ) : (
-                            activities.map((activity) => (
+                            activities.map((activity, idx) => (
                                 <section
                                     key={activity.id}
+                                    id={`activity-${activity.id}`}
                                     className="bg-surface border border-border-subtle rounded-[16px] p-5 space-y-4"
                                 >
                                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -425,15 +532,37 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
                                                 <h3 className="font-display text-lg font-bold text-ink">{activity.title}</h3>
                                             </div>
                                         </div>
-                                        <button
-                                            type="button"
-                                            disabled={is_locked}
-                                            onClick={() => router.delete(`/admin/activities/${activity.id}`)}
-                                            className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[12px] text-xs font-bold text-brand hover:bg-brand-tint disabled:opacity-40"
-                                        >
-                                            <Trash2 className="w-4 h-4" aria-hidden="true" />
-                                            Hapus Aktivitas
-                                        </button>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <button
+                                                type="button"
+                                                disabled={is_locked || idx === 0}
+                                                onClick={() => moveActivity(idx, -1)}
+                                                aria-label={`Naikkan ${activity.title}`}
+                                                className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[12px] border border-border-control bg-surface text-xs font-bold text-ink disabled:opacity-40"
+                                            >
+                                                <ArrowUp className="w-4 h-4" aria-hidden="true" />
+                                                <span>Naik</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={is_locked || idx === activities.length - 1}
+                                                onClick={() => moveActivity(idx, 1)}
+                                                aria-label={`Turunkan ${activity.title}`}
+                                                className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[12px] border border-border-control bg-surface text-xs font-bold text-ink disabled:opacity-40"
+                                            >
+                                                <ArrowDown className="w-4 h-4" aria-hidden="true" />
+                                                <span>Turun</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={is_locked}
+                                                onClick={() => router.delete(`/admin/activities/${activity.id}`)}
+                                                className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[12px] text-xs font-bold text-brand hover:bg-brand-tint disabled:opacity-40"
+                                            >
+                                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                                <span>Hapus Aktivitas</span>
+                                            </button>
+                                        </div>
                                     </div>
 
                                     {activity.activity_type === 'material' ? (
@@ -472,6 +601,7 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
                                                         <QuestionEditor
                                                             initialQuestion={q}
                                                             disabled={is_locked}
+                                                            errors={errors}
                                                             onCancel={() => setEditingQuestion(null)}
                                                             onSubmit={(payload) => {
                                                                 router.put(`/admin/lesson-questions/${q.id}`, payload, {
@@ -486,6 +616,7 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
                                             {addingQuestionFor === activity.id ? (
                                                 <QuestionEditor
                                                     disabled={is_locked}
+                                                    errors={errors}
                                                     onCancel={() => setAddingQuestionFor(null)}
                                                     onSubmit={(payload) => {
                                                         router.post(`/admin/activities/${activity.id}/questions`, payload, {
@@ -508,99 +639,13 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
                                 </section>
                             ))
                         )}
-                    </div>
-                )}
 
-                {activeTab === 'order' && (
-                    <div className="space-y-5">
-                        {activities.length > 0 && (
-                            <div className="bg-surface border border-border-subtle rounded-[16px] divide-y divide-border-subtle">
-                                {activities.map((activity, idx) => (
-                                    <div key={activity.id} className="p-4 flex items-center justify-between gap-3">
-                                        <div>
-                                            <span className="text-xs font-bold uppercase text-ink-soft">
-                                                #{activity.order_number} ({activity.activity_type === 'material' ? 'Materi' : 'Latihan'})
-                                            </span>
-                                            <p className="font-semibold text-ink">{activity.title}</p>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <button
-                                                type="button"
-                                                disabled={is_locked || idx === 0}
-                                                onClick={() => moveActivity(idx, -1)}
-                                                aria-label={`Naikkan ${activity.title}`}
-                                                className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[12px] border border-border-control bg-surface text-xs font-bold disabled:opacity-40"
-                                            >
-                                                <ArrowUp className="w-4 h-4" aria-hidden="true" />
-                                                <span>Naik</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                disabled={is_locked || idx === activities.length - 1}
-                                                onClick={() => moveActivity(idx, 1)}
-                                                aria-label={`Turunkan ${activity.title}`}
-                                                className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[12px] border border-border-control bg-surface text-xs font-bold disabled:opacity-40"
-                                            >
-                                                <ArrowDown className="w-4 h-4" aria-hidden="true" />
-                                                <span>Turun</span>
-                                            </button>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-
-                        <form
-                            onSubmit={(e) => {
-                                e.preventDefault();
-                                newActivityForm.post(`/admin/lessons/${lesson.id}/activities`, {
-                                    onSuccess: () => newActivityForm.reset('title', 'instruction'),
-                                });
-                            }}
-                            className="bg-surface border border-border-subtle rounded-[16px] p-5 space-y-3"
-                        >
-                            <h3 className="font-display text-lg font-bold text-ink">Tambah Aktivitas Baru</h3>
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                                <div>
-                                    <label htmlFor="act_type" className="block text-xs font-semibold text-ink mb-1">
-                                        Jenis Aktivitas
-                                    </label>
-                                    <select
-                                        id="act_type"
-                                        value={newActivityForm.data.activity_type}
-                                        disabled={is_locked}
-                                        onChange={(e) => newActivityForm.setData('activity_type', e.target.value)}
-                                        className="w-full h-11 px-3 rounded-[12px] border border-border-control bg-surface text-sm"
-                                    >
-                                        <option value="material">Materi Singkat</option>
-                                        <option value="exercise">Latihan Interaktif</option>
-                                    </select>
-                                </div>
-                                <div className="sm:col-span-2">
-                                    <label htmlFor="act_title" className="block text-xs font-semibold text-ink mb-1">
-                                        Judul Aktivitas
-                                    </label>
-                                    <input
-                                        id="act_title"
-                                        type="text"
-                                        value={newActivityForm.data.title}
-                                        disabled={is_locked}
-                                        onChange={(e) => newActivityForm.setData('title', e.target.value)}
-                                        placeholder="Contoh: Pengenalan Sapaan Pagi"
-                                        className="w-full h-11 px-3 rounded-[12px] border border-border-control bg-surface text-sm"
-                                        required
-                                    />
-                                </div>
-                            </div>
-                            <div className="flex justify-end">
-                                <TactileButton type="submit" variant="brand" disabled={is_locked || newActivityForm.processing}>
-                                    <Plus className="w-4 h-4" aria-hidden="true" />
-                                    <span>Tambah ke Urutan</span>
-                                </TactileButton>
-                            </div>
-                        </form>
+                        <AddActivityForm
+                            lessonId={lesson.id}
+                            disabled={is_locked}
+                            form={newActivityForm}
+                        />
                     </div>
-                )}
             </div>
         </AppLayout>
     );
