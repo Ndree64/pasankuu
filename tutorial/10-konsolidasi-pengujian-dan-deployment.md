@@ -1,8 +1,20 @@
-[Sebelumnya: Modul 09](./09-panel-validator-dan-mode-pratinjau.md) | [Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | Modul Penutup (Akhir Tutorial)
+[Sebelumnya: Modul 09](./09-inc3c-panel-validator-dan-mode-pratinjau.md) | [Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | Modul Penutup (Akhir Tutorial)
 
 # Modul 10: Konsolidasi Rute, Pengujian End-to-End, dan Deployment Produksi
 
 Pada modul penutup ini, kita mengonsolidasikan seluruh definisi rute di `routes/web.php`, memverifikasi kelulusan seluruh pengujian otomatis Pest beserta kompilasi aset produksi Vite, serta menelusuri panduan uji coba *end-to-end* untuk ketiga peran di browser hingga kesiapan deployment produksi.
+
+> **Rekomendasi Branch Git:** Sebelum melakukan audit akhir dan persiapan rilis produksi, buat branch final dari posisi akhir Increment 3C:
+>
+> ```bash
+> git checkout -b final-deploy
+> ```
+>
+> **Penjelasan Kode — Inisialisasi Branch Final Deployment**
+> - **Fungsi & Tujuan:** Menyediakan branch terisolasi `final-deploy` untuk konsolidasi akhir rute, verifikasi seluruh *test suite*, dan pengecekan konfigurasi sebelum rilis ke `main`.
+> - **Penjelasan Kode:**
+>   - `git checkout -b final-deploy`: Membuat dan langsung mengaktifkan branch baru `final-deploy` untuk tahap penutup Modul 10.
+> - **Breakdown Query & Skema/Transaksi:** Perintah Git lokal ini tidak mengakses database dan tidak memicu migrasi maupun perubahan tabel.
 
 ---
 
@@ -10,13 +22,13 @@ Pada modul penutup ini, kita mengonsolidasikan seluruh definisi rute di `routes/
 
 ### Tujuan dan Konsep
 
-Sejak Modul 03 hingga Modul 09, kita menambahkan rute secara bertahap per kelompok peran (`guest`, `learner`, `validator`, `admin`, dan `preview`). Pada tahap konsolidasi ini, kita memastikan isi final `routes/web.php` sudah rapi, konsisten memakai penamaan *named route* Ziggy, dan setiap grup rute terproteksi tepat oleh middleware `EnsureUserHasRole` (`role:...`).
+Sejak Modul 01 hingga Modul 09, kita menambahkan rute secara bertahap per kelompok peran (`guest`, `learner`, `validator`, `admin`, dan `preview`). Pada tahap konsolidasi ini, kita memastikan isi final `routes/web.php` sudah rapi, konsisten memakai penamaan *named route* Ziggy, dan setiap grup rute terproteksi tepat oleh middleware `EnsureUserHasRole` (`role:...`).
 
 Selain itu, kita memastikan kerangka dasar pengujian (`tests/TestCase.php` dan `tests/Feature/ExampleTest.php`) tetap selaras dengan seluruh *test suite* Pest. Sebagai catatan, berkas `app/Http/Controllers/Controller.php`, `app/Providers/AppServiceProvider.php`, dan `tests/Unit/ExampleTest.php` pada proyek ini tetap menggunakan kerangka standar bawaan instalasi Laravel/Pest tanpa modifikasi khusus.
 
 ### Berkas yang Dibuat atau Diubah
 
-- `routes/web.php` `[VERIFIKASI]` *(konsolidasi final dari Modul 03–09)*
+- `routes/web.php` `[VERIFIKASI]` *(konsolidasi final dari Modul 01–09)*
 - `tests/TestCase.php` `[VERIFIKASI]` *(kerangka dasar pengujian)*
 - `tests/Feature/ExampleTest.php` `[VERIFIKASI]` *(tes dasar halaman utama)*
 
@@ -146,18 +158,12 @@ Route::middleware(['auth', 'role:admin,validator'])->prefix('preview')->name('pr
 - **Fungsi & Tujuan:** Menjadi peta rute tunggal seluruh aplikasi PASANKU yang mengisolasi area `guest`, `learner`, `validator`, `admin`, dan `preview` menggunakan middleware `auth` serta `EnsureUserHasRole` (`role:...`), sekaligus menyediakan *named routes* yang konsisten bagi Ziggy.
 - **Penjelasan Kode:**
   - **Impor & Alias Controller:** Menggunakan alias eksplisit `AdminDictionaryController`, `AdminQuizController`, dan `LearnerQuizController` untuk mencegah tabrakan nama kelas antar namespace `Admin\*` dan `Learner\*`.
-  - **Rute Publik, Tamu, dan Logout:**
-    - `GET /` (`welcome`) menyajikan halaman pembuka publik via `WelcomeController@index`.
-    - Grup `middleware('guest')` membungkus `/login` dan `/register` (`GET` & `POST`) agar pengguna yang sudah login otomatis dialihkan ke beranda perannya.
-    - `POST /logout` dilindungi `middleware('auth')` untuk mengakhiri sesi dengan aman.
-  - **Grup `learner` (`middleware(['auth', 'role:learner'])`, prefix `/learner`, nama `learner.`):**
-    - Mencakup jalur belajar (`/`), pemutar pelajaran beserta penyelesaian aktivitas, penyimpanan jawaban, dan penyelesaian percobaan (`/lessons/{lesson}*`), kuis bagian (`/quizzes/{unit}` & `/submit`), kamus (`/kamus`), profil (`/profil`), serta `Route::redirect('/papan-skor', '/learner/profil')->name('leaderboard')` demi kompatibilitas tautan lama.
-  - **Grup `validator` (`middleware(['auth', 'role:validator'])`, prefix `/validator`, nama `validator.`):**
-    - Mencakup antrean validasi (`/`), detail tinjauan paket (`/reviews/{type}/{id}`), keputusan `approve` dan `request-changes` (`/reviews/{review}/*`), riwayat validasi (`/riwayat`), serta validasi kamus referensi (`/kamus` beserta `approve` dan `request-changes`).
-  - **Grup `admin` (`middleware(['auth', 'role:admin'])`, prefix `/admin`, nama `admin.`):**
-    - Mencakup dasbor (`/`), CRUD bagian dan pelajaran (`/units*`, `/lessons/{lesson}`), `LessonBuilder` (aktivitas, *reorder* via `PATCH`, materi, soal latihan, `submit-review`, `cancel-review`, `publish`), kelola kuis bagian (`/quizzes*` termasuk impor soal dari pelajaran via `quizzes.questions.import`, dan `/quiz-questions*`), manajemen akun validator (`/validators*` termasuk `PATCH toggle-status`), dan kelola kamus mandiri (`/kamus*`).
-  - **Grup `preview` (`middleware(['auth', 'role:admin,validator'])`, prefix `/preview`, nama `preview.`):**
-    - Mengizinkan dua peran secara bersamaan (`admin` dan `validator`) untuk menjalankan simulasi jalur belajar, pelajaran, dan kuis secara *stateless* melalui `PreviewController`, sementara `learner` ditolak dengan HTTP `403`.
+  - **Rute Publik, Tamu, dan Logout:** `GET /` (`welcome`) menyajikan halaman pembuka publik; grup `middleware('guest')` membungkus `/login` dan `/register`; `POST /logout` dilindungi `middleware('auth')`.
+  - **Grup `learner` (`role:learner`):** Mencakup jalur belajar (`/`), pemutar pelajaran (`/lessons/{lesson}*`), kuis bagian (`/quizzes/{unit}*`), kamus (`/kamus`), profil (`/profil`), serta `Route::redirect('/papan-skor', '/learner/profil')` demi kompatibilitas tautan lama.
+  - **Grup `validator` (`role:validator`):** Mencakup antrean validasi (`/`), detail tinjauan paket (`/reviews/{type}/{id}`), keputusan `approve` dan `request-changes`, riwayat validasi (`/riwayat`), serta validasi kamus referensi (`/kamus*`).
+  - **Grup `admin` (`role:admin`):** Mencakup dasbor (`/`), CRUD bagian dan pelajaran (`/units*`, `/lessons/{lesson}`), `LessonBuilder`, kelola kuis bagian (`/quizzes*`), manajemen akun validator (`/validators*`), dan kelola kamus mandiri (`/kamus*`).
+  - **Grup `preview` (`role:admin,validator`):** Mengizinkan `admin` dan `validator` menjalankan simulasi jalur belajar, pelajaran, dan kuis secara *stateless* melalui `PreviewController`, sementara `learner` ditolak HTTP `403`.
+- **Breakdown Query & Skema/Transaksi:** File definisi rute tidak mengeksekusi query SQL secara langsung; seluruh endpoint penulisan di balik rute-rute ini mendelegasikan transaksi ke lapisan `app/Services/` dan dilindungi middleware RBAC (`EnsureUserHasRole`) yang membaca `profiles.role` serta `profiles.is_active`.
 
 2. Verifikasi berkas dasar pengujian `tests/TestCase.php`:
 
@@ -178,6 +184,7 @@ abstract class TestCase extends BaseTestCase
 - **Fungsi & Tujuan:** Menyediakan kelas induk abstrak bagi seluruh *Feature Test* PHPUnit/Pest agar setiap tes mewarisi utilitas HTTP, autentikasi, session, dan bootstrap aplikasi Laravel.
 - **Penjelasan Kode:**
   - `abstract class TestCase extends BaseTestCase`: Mewarisi `Illuminate\Foundation\Testing\TestCase` tanpa modifikasi tambahan, karena konfigurasi *trait* seperti `RefreshDatabase` di proyek ini dikelola terpusat melalui `tests/Pest.php`.
+- **Breakdown Query & Skema/Transaksi:** Tidak memiliki skema atau query langsung; berperan sebagai kelas dasar pengujian yang bekerja bersama `RefreshDatabase` di `tests/Pest.php`.
 
 3. Verifikasi berkas `tests/Feature/ExampleTest.php`:
 
@@ -207,6 +214,7 @@ class ExampleTest extends TestCase
 - **Fungsi & Tujuan:** Menjadi *smoke test* paling dasar untuk memastikan aplikasi dapat melakukan *boot* penuh dan merender halaman depan publik tanpa galat server.
 - **Penjelasan Kode:**
   - `test_the_application_returns_a_successful_response()`: Mengirim permintaan `GET /` melalui `$this->get('/')` dan memverifikasi status respons HTTP `200` (`assertStatus(200)`), memastikan rute `welcome`, middleware web, dan render Inertia berjalan normal.
+- **Breakdown Query & Skema/Transaksi:** Menguji rute publik `GET /` yang merender `Welcome` secara *read-only* tanpa melakukan `INSERT` atau `UPDATE` ke database.
 
 > **Catatan Berkas Kerangka Bawaan:** Berkas `app/Http/Controllers/Controller.php`, `app/Providers/AppServiceProvider.php`, dan `tests/Unit/ExampleTest.php` tetap menggunakan templat bawaan Laravel dan Pest (tanpa kode tambahan) agar struktur proyek tetap bersih dan ringan.
 
@@ -224,9 +232,10 @@ npm run build
 - **Penjelasan Kode:**
   - `php artisan test`: Menjalankan seluruh Unit Test dan Feature Test Pest di atas database SQLite `:memory:` (`tests/Unit/` dan `tests/Feature/`).
   - `npm run build`: Menjalankan Vite untuk menghasilkan berkas JS/CSS produksi ter-hash di direktori `public/build/`.
+- **Breakdown Query & Skema/Transaksi:** Eksekusi `php artisan test` menjalankan seluruh migrasi skema 26 tabel UUID di SQLite `:memory:` pada setiap pengujian `RefreshDatabase`, termasuk verifikasi transaksi `DB::transaction()` pada `ScoringService`, `LearningService`, `QuizService`, `RecommendationService`, `GamificationService`, dan `ContentValidationService`.
 
 Hasil yang diharapkan saat seluruh langkah dari Modul 01 sampai Modul 10 berhasil dibangun:
-- `php artisan test`: seluruh **31 tes** (`524` asersi) pada `tests/Unit/` dan `tests/Feature/` lulus 100% (`passed: 31`, termasuk `SectionOneContentSeederTest`).
+- `php artisan test`: seluruh Unit Test dan Feature Test pada `tests/Unit/` dan `tests/Feature/` (termasuk `SectionOneContentSeederTest`) lulus 100% tanpa ada yang gagal atau dilewati.
 - `npm run build`: Vite selesai mengompilasi aset produksi React dan Tailwind CSS v4 ke `public/build/` tanpa galat kompilasi maupun impor modul yang hilang.
 
 ---
@@ -261,6 +270,7 @@ php artisan serve
   - `php artisan migrate --seed`: Menjalankan seluruh berkas migrasi skema tabel di `database/migrations/` lalu langsung mengeksekusi `DatabaseSeeder` (membentuk akun bawaan `admin` & `validator`, 5 bagian kurikulum, 5 lencana master, serta konten Bagian 1 terbit).
   - `npm run build`: Mengompilasi aset React (JSX) dan Tailwind CSS v4 ke `public/build/` agar dapat langsung disajikan oleh `php artisan serve` tanpa perlu Vite dev server (kecuali jika ingin *hot-reload* dengan `npm run dev`).
   - `php artisan serve`: Menjalankan server HTTP bawaan PHP pada `http://127.0.0.1:8000` untuk verifikasi *end-to-end* di browser.
+- **Breakdown Query & Skema/Transaksi:** `php artisan migrate --seed` mengeksekusi DDL penciptaan 26 tabel domain UUID beserta tabel sesi/cache/jobs Laravel, lalu menyisipkan seed awal secara idempoten (aman dijalankan ulang tanpa menduplikasi data).
 
 Jika ingin menguji perubahan tampilan dengan *hot-reload*, jalankan `npm run dev` di terminal kedua. Buka aplikasi di `http://127.0.0.1:8000`.
 
@@ -277,7 +287,7 @@ Jika ingin menguji perubahan tampilan dengan *hot-reload*, jalankan `npm run dev
 1. **Tahap 1: Admin Menyiapkan Kurikulum dan Kamus**
    - Masuk lewat `/login` menggunakan akun `admin` (`password123`).
    - Buka menu **Kurikulum** (`/admin/units`), perluas **Bagian 2: Perkenalan Diri dan Identitas**, lalu klik **Kelola** pada Pelajaran 2.1 (`/admin/lessons/{lesson}`) *(Bagian 1 dan Kuis Bagian 1 sudah terisi dan terbit otomatis oleh `SectionOneContentSeeder`, sedangkan perubahan pada Bagian 1 terbit akan menaikkan `content_version` ke v2)*.
-   - Tambahkan aktivitas **Materi** (isi teks materi, catatan, kosakata, dan contoh kalimat) serta aktivitas **Latihan** yang berisi soal-soal (pilihan ganda Bahasa Pasan dan Bahasa Indonesia, susun kata, mencocokkan pasangan, dan isian rumpang). Coba tombol **Naik** atau **Turun** pada kartu aktivitas untuk memastikan urutan tersimpan.
+   - Tambahkan aktivitas **Materi** (isi teks materi, catatan, kosakata, dan contoh kalimat) serta aktivitas **Latihan** yang berisi soal-soal (pilihan ganda, susun kata, mencocokkan pasangan, dan isian rumpang). Coba tombol **Naik** atau **Turun** pada kartu aktivitas untuk memastikan urutan tersimpan.
    - Klik **Ajukan Validasi** dan perhatikan status berubah menjadi `pending_review` serta formulir penyuntingan terkunci.
    - Buka menu **Kamus** (`/admin/kamus`), tambah entri kata Bahasa Pasan baru lewat **Simpan Entri**, lalu ajukan ke Validator.
    - Buka **Mode Pratinjau** (`/preview`), uji pelajaran yang baru dibuat, dan pastikan tidak ada progres atau XP yang tercatat. Klik tombol keluar pratinjau lalu klik **Keluar**.
@@ -292,7 +302,7 @@ Jika ingin menguji perubahan tampilan dengan *hot-reload*, jalankan `npm run dev
 3. **Tahap 3: Admin Menerbitkan Konten ke Pelajar**
    - Masuk kembali sebagai `admin` dan buka `/admin/units`.
    - Klik **Terbitkan** pada Pelajaran 2.1 yang sudah berstatus `approved` hingga berubah menjadi `published`.
-   - (Jika ingin langsung menguji Kuis Bagian 1 penuh) Buka **Kelola Kuis Bagian** (`/admin/quizzes`), lengkapi 15 sampai 20 soal yang masing-masing dipetakan ke pelajaran di Bagian 1 (`primary_lesson_id`), ajukan ke Validator, setujui di akun Validator, lalu terbitkan di akun Admin. Akhiri sesi dengan klik **Keluar**.
+   - (Jika ingin langsung menguji Kuis Bagian 2 penuh) Buka **Kelola Kuis Bagian** (`/admin/quizzes`), lengkapi 15 sampai 20 soal yang masing-masing dipetakan ke pelajaran di bagian yang sama (`primary_lesson_id`), ajukan ke Validator, setujui di akun Validator, lalu terbitkan di akun Admin. Akhiri sesi dengan klik **Keluar**.
 
 4. **Tahap 4: Pelajar Belajar, Mencari Kamus, dan Memantau Gamifikasi**
    - Buka `/register`, isi **Nama Lengkap**, **Email**, **Password**, dan **Konfirmasi Password**, lalu klik **Buat Akun Pelajar**.
@@ -300,7 +310,7 @@ Jika ingin menguji perubahan tampilan dengan *hot-reload*, jalankan `npm run dev
    - Baca seluruh materi dan jawab semua soal latihan hingga akhir. Pastikan skor `>= 75` menghasilkan status lulus, hadiah `+10 XP`, dan terbukanya pelajaran berikutnya.
    - Buka menu **Kamus** (`/learner/kamus`), coba kolom pencarian dan filter huruf awal untuk memastikan hanya kosakata yang sudah disetujui Validator yang tampil.
    - Buka menu **Profil** (`/learner/profil`), verifikasi tampilan **Tingkat** (*Level*), **Lencana Pencapaian**, **Riwayat Kuis Bagian**, **Riwayat XP**, serta **Papan Skor** 5 teratas di kolom kanan. Kunjungi `/learner/papan-skor` di bilah alamat dan pastikan otomatis dialihkan ke `/learner/profil`.
-   - Jika Kuis Bagian 1 sudah diterbitkan, kerjakan kuis dengan skenario gagal (`< 75`) terlebih dahulu untuk memverifikasi munculnya maksimal 3 tugas remedial adaptif dan pemblokiran pengulangan kuis sebelum remedial tuntas, lalu selesaikan remedial (`+5 XP`) dan ulangi kuis hingga lulus (`>= 75`, `+25 XP`, serta Bagian 2 terbuka).
+   - Kerjakan Kuis Bagian 1 dengan skenario gagal (`< 75`) terlebih dahulu untuk memverifikasi munculnya maksimal 3 tugas remedial adaptif dan pemblokiran pengulangan kuis sebelum remedial tuntas, lalu selesaikan remedial (`+5 XP`) dan ulangi kuis hingga lulus (`>= 75`, `+25 XP`, serta Bagian 2 terbuka).
 
 #### C. Persiapan Konfigurasi dan Langkah Deployment Produksi
 
@@ -327,10 +337,11 @@ SESSION_DRIVER=database
 - **Fungsi & Tujuan:** Menyimpan kredensial dan parameter runtime khusus server produksi secara terpisah dari kode sumber agar `.env` tidak pernah masuk ke repositori Git.
 - **Penjelasan Kode:**
   - `APP_NAME="Pasanku"`, `APP_ENV=production`, `APP_DEBUG=false`: Mengaktifkan mode produksi dan mematikan tampilan *stack trace* agar detail query SQL, nama tabel, atau rahasia lingkungan tidak bocor ke pengguna saat terjadi error.
-  - `APP_KEY=base64:...`: Kunci enkripsi aplikasi untuk cookie, sesi, dan payload terenkripsi; harus unik di server produksi.
+  - `APP_KEY=base64:...`: Kunci enkripsi aplikasi untuk cookie, sesi, dan payload terenkripsi; harus unik di server produksi (`php artisan key:generate`).
   - `APP_URL=https://domain-pasanku-anda.com`: Wajib menggunakan protokol `https://` yang sama dengan domain publik agar cookie sesi dan generator URL Ziggy konsisten.
   - `DB_CONNECTION=mysql`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`: Kredensial koneksi MySQL 8.0+ khusus database produksi dengan kata sandi kuat.
   - `SESSION_DRIVER=database`: Menyimpan sesi pengguna di tabel `sessions` database sehingga konsisten dengan migrasi Laravel dan aman saat aplikasi diskalakan.
+- **Breakdown Query & Skema/Transaksi:** Dengan `SESSION_DRIVER=database`, Laravel membaca dan menulis sesi terenkripsi ke tabel `sessions` (dari migrasi awal) serta menghubungkan seluruh operasi Eloquent ke instance MySQL produksi `pasanku_prod`.
 
 Jalankan urutan perintah deployment standar di server produksi berikut (sesuai `docs/TECH_STACK.md` bagian 6):
 
@@ -363,10 +374,13 @@ php artisan optimize
   - `git pull origin main`: Mengambil commit rilis terbaru dari cabang `main`.
   - `composer install --no-dev --optimize-autoloader`: Menginstal dependensi PHP produksi saja (tanpa Pest/Faker/dev tools) serta membangun *classmap autoloader* yang dioptimalkan.
   - `npm ci && npm run build`: Menginstal dependensi Node secara bersih dan deterministik mengikuti `package-lock.json`, lalu membangun aset statis produksi (`public/build/manifest.json` dan berkas JS/CSS ter-hash) sehingga server produksi tidak menjalankan `npm run dev`.
-  - `php artisan migrate --force`: Menjalankan migrasi database secara non-interaktif; flag `--force` wajib di `APP_ENV=production` agar proses deployment tidak terhenti menunggu konfirmasi manual.
+  - `php artisan migrate --force`: Menjalankan seluruh migrasi skema secara non-interaktif di mode produksi; flag `--force` wajib di `APP_ENV=production` agar proses deployment tidak terhenti menunggu konfirmasi manual.
   - `php artisan db:seed`: Dijalankan **hanya satu kali** saat instalasi pertama untuk membuat akun awal `admin` dan `validator`, kurikulum awal, serta 5 lencana master (segera ganti password bawaan setelah aktif).
   - `php artisan storage:link`: Membuat *symbolic link* dari `public/storage` ke `storage/app/public` agar berkas publik dapat diakses web server.
-  - `php artisan optimize`: Meng-cache konfigurasi, rute, dan view Laravel agar setiap kunjungan Inertia memiliki latensi minimal, yang kemudian dilengkapi pengaturan hak akses tulis pada `storage/` dan `bootstrap/cache/` serta sertifikat SSL (HTTPS).
+  - `php artisan optimize`: Meng-cache konfigurasi, rute, dan view Laravel agar setiap kunjungan Inertia memiliki latensi minimal.
+- **Breakdown Query & Skema/Transaksi:**
+  - **`php artisan migrate --force` berjalan bersih tanpa migrasi *legacy*:** Sejak Modul 02 (`02-inc1b-kurikulum-soal-dan-seeder-awal.md`), kolom ENUM `question_type` pada `lesson_questions` dan `quiz_questions` langsung didefinisikan memakai 4 nilai final (`multiple_choice`, `word_order`, `matching`, `fill_blank`), sehingga tidak ada migrasi konversi ENUM *legacy* yang perlu dijalankan ulang saat deployment produksi.
+  - Seluruh migrasi berjalan berurutan dan dicatat pada tabel `migrations`, sedangkan `php artisan db:seed` mengeksekusi penyisipan awal akun, kurikulum Bagian 1, dan lencana master secara idempoten.
 
 Setelah perintah di atas selesai, pastikan hak akses direktori `storage/` dan `bootstrap/cache/` dapat ditulis oleh pengguna web server (misalnya `www-data` pada Nginx + PHP-FPM) serta aktifkan sertifikat SSL (HTTPS).
 
@@ -374,7 +388,7 @@ Setelah perintah di atas selesai, pastikan hak akses direktori `storage/` dan `b
 
 Pastikan seluruh butir verifikasi akhir berikut terpenuhi sebelum proyek dinyatakan selesai dan siap dirilis:
 
-- [ ] Seluruh `31` tes (`524` asersi) pada `php artisan test` lulus tanpa ada yang gagal atau dilewati.
+- [ ] Seluruh Unit Test dan Feature Test pada `php artisan test` lulus 100% tanpa ada yang gagal atau dilewati.
 - [ ] Perintah `npm run build` selesai membangun bundle `public/build/` tanpa galat.
 - [ ] Uji coba manual 3 peran di browser (`admin`, `validator`, dan akun `learner` baru) berjalan lancar tanpa pesan galat konsol browser maupun error HTTP 500.
 - [ ] Inspeksi jaringan atau HTML halaman Pelajar memastikan kunci jawaban (`answer_key`) tidak pernah dikirim ke browser Pelajar.
@@ -383,4 +397,4 @@ Pastikan seluruh butir verifikasi akhir berikut terpenuhi sebelum proyek dinyata
 
 ---
 
-[Sebelumnya: Modul 09](./09-panel-validator-dan-mode-pratinjau.md) | [Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | Modul Penutup (Akhir Tutorial)
+[Sebelumnya: Modul 09](./09-inc3c-panel-validator-dan-mode-pratinjau.md) | [Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | Modul Penutup (Akhir Tutorial)

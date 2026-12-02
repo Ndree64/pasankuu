@@ -1,30 +1,45 @@
-[Sebelumnya: Modul 08](./08-panel-admin-kurikulum-dan-validator.md) | [Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | [Selanjutnya: Modul 10](./10-konsolidasi-pengujian-dan-deployment.md)
+[Sebelumnya: Modul 08](./08-inc3b-panel-admin-kuis-kamus-dan-validator.md) | [Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | [Selanjutnya: Modul 10](./10-konsolidasi-pengujian-dan-deployment.md)
 
-# Modul 09: Panel Validator dan Mode Pratinjau Stateless
+# Modul 09 (Increment 3C): Panel Validator dan Mode Pratinjau Stateless
 
-Pada modul ini, kita membangun seluruh ruang kerja peran **Validator** beserta **Mode Pratinjau (`/preview`)** yang dapat diakses oleh Admin dan Validator. Validator bertugas memeriksa paket pelajaran maupun kuis bagian yang diajukan Admin (`pending_review`), menelaah materi, kosakata, contoh kalimat, soal, dan kunci jawaban, lalu memberikan keputusan menyetujui (`approved`) atau meminta revisi (`changes_requested`) dengan catatan wajib. Sementara itu, Mode Pratinjau memungkinkan Admin dan Validator menyimulasikan alur belajar dan evaluasi skor secara *stateless* tanpa menyentuh tabel progres, percobaan, remedial, maupun XP Pelajar.
+Pada modul **Increment 3C** ini, kita menutup siklus manajemen konten lintas peran dengan membangun ruang kerja **Validator** beserta **Mode Pratinjau (`/preview`)** yang dapat diakses oleh **Admin** dan **Validator**. Validator bertugas memeriksa paket pelajaran maupun kuis bagian yang diajukan Admin (`pending_review`), menelaah materi, kosakata, contoh kalimat, soal, dan kunci jawaban, lalu memutuskan persetujuan (`approved`) atau permintaan revisi (`changes_requested`) dengan catatan wajib. Di saat yang sama, Admin dan Validator dapat menguji pengalaman belajar dan simulasi kuis melalui `/preview` secara *stateless* tanpa menyentuh tabel progres, percobaan, remedial, maupun XP Pelajar.
+
+> **Rekomendasi Branch Git:** Sebelum mulai menulis kode pada modul ini, buat branch baru dari posisi akhir Increment 3B:
+>
+> ```bash
+> git checkout -b inc-3c-validator-preview
+> ```
+>
+> **Penjelasan Kode — Inisialisasi Branch Increment 3C**
+> - **Fungsi & Tujuan:** Mengisolasi seluruh perubahan Panel Validator dan Mode Pratinjau (`/preview`) di cabang `inc-3c-validator-preview` sebelum digabungkan ke cabang utama.
+> - **Penjelasan Kode:**
+>   - `git checkout -b inc-3c-validator-preview`: Membuat sekaligus berpindah ke branch baru untuk pekerjaan Modul 09 (Increment 3C).
+> - **Breakdown Query & Skema/Transaksi:** Perintah Git ini hanya memanipulasi pointer branch lokal tanpa memengaruhi database maupun skema tabel aplikasi.
 
 ---
 
-## Task 9.1: Membangun Policy Validasi Konten, Antrean Tinjauan, dan Riwayat Validasi
+## Task 9.1: Policy, Layanan Keputusan Validator & Sidebar Validator/Pratinjau
 
 ### Tujuan dan Konsep
 
-Saat Admin mengajukan pelajaran atau kuis bagian untuk ditinjau, `ContentValidationService::submitForReview` membuat baris baru pada tabel `content_reviews` dengan status `pending`. Halaman **Antrean Validasi (`ReviewQueue`)** menjadi pintu masuk utama Validator (`/validator`) yang menampilkan ringkasan jumlah tinjauan per status (`pending`, `approved`, `changes_requested`, dan total), filter tab interaktif, serta daftar paket konten yang dapat langsung diperiksa. Seluruh akses validasi ini dipagari di sisi server oleh `ReviewPolicy` agar hanya akun `Validator` yang aktif (`is_active = true`) yang berhak meninjau dan memutus konten.
+Agar pemisahan wewenang (*separation of duties*) antara pembuat konten (`Admin`) dan peninjau bahasa (`Validator`) terjaga di level server, kita menyiapkan tiga fondasi sebelum membangun halaman Validator dan Mode Pratinjau:
 
-Selain antrean aktif, Validator juga membutuhkan jejak audit keputusan yang sudah selesai diproses. Halaman **Riwayat Validasi (`ReviewHistory`)** di `/validator/riwayat` menampilkan seluruh catatan tinjauan selain status `pending`, diurutkan dari keputusan terbaru (`reviewed_at DESC`), lengkap dengan nama peninjau, versi konten, status akhir, dan isi catatan validasi (`review_note`).
+1. **`ReviewPolicy`:** Memastikan hanya akun `Validator` yang aktif (`is_active = true`) yang berhak melakukan keputusan validasi.
+2. **Ekstensi `ContentValidationService` & `DictionaryService`:** Menambahkan method `approve()` dan `requestChanges()` tepat di bawah `cancelReview()` masing-masing service sehingga transisi status `pending_review` -> `approved` / `changes_requested` berjalan atomik di lapisan Service.
+3. **Ekstensi `AppLayout.jsx`:** Menambahkan ikon navigasi (`ClipboardCheck`, `History`, `Eye`), konfigurasi sidebar dan tab mobile untuk `role === 'validator'`, tautan `Mode Pratinjau` di sidebar serta tombol cepat `Pratinjau` di header mobile `admin`, dan banner sticky `isPreview` lengkap dengan tombol **Keluar Pratinjau** dinamis (`/admin` atau `/validator`).
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Policies/ReviewPolicy.php` `[BARU]` *(sudah dibuat pada Modul 03; disertakan utuh di sini sebagai acuan kontrak otorisasi Validator)*
-- `app/Http/Controllers/Validator/ReviewQueueController.php` `[BARU]`
-- `resources/js/Pages/Validator/ReviewQueue.jsx` `[BARU]`
-- `app/Http/Controllers/Validator/ReviewHistoryController.php` `[BARU]`
-- `resources/js/Pages/Validator/ReviewHistory.jsx` `[BARU]`
+- `app/Policies/ReviewPolicy.php` `[BARU]`
+- `app/Services/ContentValidationService.php` `[UBAH]` *(tambahkan `approve()` dan `requestChanges()` tepat di bawah `cancelReview()`)*
+- `app/Services/DictionaryService.php` `[UBAH]` *(tambahkan `approve()` dan `requestChanges()` tepat di bawah `cancelReview()`)*
+- `resources/js/Layouts/AppLayout.jsx` `[UBAH]` *(tambahkan ikon, menu `validator`, akses `Mode Pratinjau` untuk `admin`, dan banner sticky `isPreview`)*
 
 ### Langkah dan Kode Lengkap
 
-1. Pastikan berkas `app/Policies/ReviewPolicy.php` berisi lengkap kontrak otorisasi Validator berikut (dari Modul 03):
+#### 1. `app/Policies/ReviewPolicy.php` `[BARU]`
+
+Buat berkas `app/Policies/ReviewPolicy.php` dengan isi lengkap berikut:
 
 ```php
 <?php
@@ -44,12 +59,338 @@ class ReviewPolicy
 ```
 
 **Penjelasan Kode — `app/Policies/ReviewPolicy.php`**
-- **Fungsi & Tujuan:** Menegakkan pemisahan wewenang (*separation of duties*) pada proses validasi konten agar hanya Validator berstatus aktif yang boleh menyetujui atau meminta revisi materi dan kuis.
+- **Fungsi & Tujuan:** Menegakkan pemisahan wewenang pada proses validasi konten agar hanya Validator berstatus aktif yang boleh menyetujui atau meminta revisi materi, kuis, dan kamus.
 - **Penjelasan Kode:**
-  - Method `review(User $user): bool` mengevaluasi `$user->profile?->is_active && $user->profile->role === UserRole::Validator` memakai Enum `UserRole` dengan perbandingan ketat (`===`), bukan string mentah.
-  - Operator null-safe (`?->`) mencegah galat fatal apabila `User` belum memiliki relasi `profile`, sementara Admin maupun Learner ditolak sehingga Admin tidak pernah dapat menyetujui konten buatannya sendiri.
+  - Method `review(User $user): bool` memeriksa `$user->profile?->is_active && $user->profile->role === UserRole::Validator` memakai Enum `UserRole` dengan perbandingan ketat (`===`).
+  - Operator null-safe (`?->`) mencegah galat fatal apabila akun `User` belum memiliki relasi `profile`, sementara peran `Admin` maupun `Learner` ditolak sehingga Admin tidak pernah dapat menyetujui konten buatannya sendiri.
+- **Breakdown Query & Skema/Transaksi:** Mengakses relasi `$user->profile` untuk membaca atribut `is_active` dan `role` pada tabel `profiles` secara *read-only* tanpa query tulis maupun transaksi database.
 
-2. Buat berkas `app/Http/Controllers/Validator/ReviewQueueController.php` dengan isi lengkap berikut:
+#### 2. `app/Services/ContentValidationService.php` `[UBAH]`
+
+Buka `app/Services/ContentValidationService.php` yang sudah dibuat di Modul 07, lalu sisipkan method `approve()` dan `requestChanges()` tepat di bawah `cancelReview()` dan sebelum `publish()`:
+
+```php
+            if ($model instanceof Lesson) {
+                $this->syncLessonVocabulariesStatus($model, ContentStatus::Draft, ContentStatus::PendingReview);
+            }
+        });
+    }
+
+    // + TAMBAHKAN method keputusan Validator tepat di bawah cancelReview() dan sebelum publish()
+    public function approve(ContentReview $review, Profile $validator, ?string $note = null): void
+    {
+        if ($review->status !== ReviewStatus::Pending) {
+            throw ValidationException::withMessages([
+                'review' => 'Pengajuan tinjauan ini sudah diproses sebelumnya.',
+            ]);
+        }
+
+        DB::transaction(function () use ($review, $validator, $note) {
+            $review->update([
+                'status' => ReviewStatus::Approved,
+                'reviewed_by' => $validator->id,
+                'review_note' => $note ?: null,
+                'reviewed_at' => now(),
+            ]);
+
+            $target = $review->lesson ?? $review->quiz;
+            $target?->update(['status' => ContentStatus::Approved]);
+
+            if ($review->lesson) {
+                $this->syncLessonVocabulariesStatus($review->lesson, ContentStatus::Approved);
+            }
+        });
+    }
+
+    public function requestChanges(ContentReview $review, Profile $validator, string $note): void
+    {
+        if ($review->status !== ReviewStatus::Pending) {
+            throw ValidationException::withMessages([
+                'review' => 'Pengajuan tinjauan ini sudah diproses sebelumnya.',
+            ]);
+        }
+
+        if (trim($note) === '') {
+            throw ValidationException::withMessages([
+                'review_note' => 'Catatan revisi wajib diisi saat meminta perbaikan.',
+            ]);
+        }
+
+        DB::transaction(function () use ($review, $validator, $note) {
+            $review->update([
+                'status' => ReviewStatus::ChangesRequested,
+                'reviewed_by' => $validator->id,
+                'review_note' => trim($note),
+                'reviewed_at' => now(),
+            ]);
+
+            $target = $review->lesson ?? $review->quiz;
+            $target?->update(['status' => ContentStatus::ChangesRequested]);
+
+            if ($review->lesson) {
+                $this->syncLessonVocabulariesStatus($review->lesson, ContentStatus::ChangesRequested, ContentStatus::PendingReview);
+            }
+        });
+    }
+
+    public function publish(Lesson|UnitQuiz $model): void
+    {
+```
+
+**Penjelasan Kode — `app/Services/ContentValidationService.php` (penambahan `approve` & `requestChanges`)**
+- **Fungsi & Tujuan:** Melengkapi siklus validasi konten dengan aksi keputusan Validator (`approved` atau `changes_requested`) secara atomik di lapisan Service.
+- **Penjelasan Kode:**
+  - `approve(ContentReview $review, Profile $validator, ?string $note = null)`: Menolak pemrosesan ganda bila `$review->status !== ReviewStatus::Pending`, menyimpan status `ReviewStatus::Approved`, ID peninjau, catatan opsional, dan `reviewed_at`, lalu memindahkan status konten target (`Lesson` atau `UnitQuiz`) serta kosakata materinya ke `ContentStatus::Approved`.
+  - `requestChanges(ContentReview $review, Profile $validator, string $note)`: Memvalidasi `trim($note) !== ''` agar Admin selalu memperoleh alasan perbaikan yang jelas, memindahkan `ContentReview` dan targetnya ke `ChangesRequested`, serta mengembalikan kosakata materi berstatus `PendingReview` ke `ChangesRequested`.
+- **Breakdown Query & Skema/Transaksi:**
+  - Seluruh pembaruan pada `content_reviews`, target (`lessons` / `unit_quizzes`), dan `vocabularies` (melalui `syncLessonVocabulariesStatus()`) dibungkus `DB::transaction()`.
+  - Dengan atomisitas transaksi, tidak mungkin status di tabel `content_reviews` berubah tanpa pembaruan status pada pelajaran/kuis induknya.
+
+#### 3. `app/Services/DictionaryService.php` `[UBAH]`
+
+Buka `app/Services/DictionaryService.php` dari Modul 08, lalu tambahkan method `approve()` dan `requestChanges()` tepat di bawah `cancelReview()` dan sebelum `ensureEntry()`:
+
+```php
+    public function cancelReview(Vocabulary $entry): void
+    {
+        $this->ensureEntry($entry);
+        $this->requirePending($entry, 'Hanya entri berstatus Menunggu Tinjauan yang pengajuannya dapat dibatalkan.');
+
+        $entry->update(['validation_status' => ContentStatus::Draft]);
+    }
+
+    // + TAMBAHKAN method approve() dan requestChanges() tepat di bawah cancelReview() dan sebelum ensureEntry()
+    public function approve(Vocabulary $entry): void
+    {
+        $this->ensureEntry($entry);
+        $this->requirePending($entry, 'Hanya entri berstatus Menunggu Tinjauan yang dapat diputuskan.');
+
+        $entry->update(['validation_status' => ContentStatus::Approved]);
+    }
+
+    public function requestChanges(Vocabulary $entry): void
+    {
+        $this->ensureEntry($entry);
+        $this->requirePending($entry, 'Hanya entri berstatus Menunggu Tinjauan yang dapat diputuskan.');
+
+        // shortcut: tanpa catatan revisi (tabel vocabularies belum punya kolom catatan), tambahkan kolom review_note bila Validator perlu menulis alasan.
+        $entry->update(['validation_status' => ContentStatus::ChangesRequested]);
+    }
+
+    private function ensureEntry(Vocabulary $entry): void
+    {
+        abort_if($entry->first_lesson_id !== null, 404);
+    }
+```
+
+**Penjelasan Kode — `app/Services/DictionaryService.php` (penambahan `approve` & `requestChanges`)**
+- **Fungsi & Tujuan:** Menyediakan method domain bagi Validator untuk menyetujui (`approve`) atau meminta revisi (`requestChanges`) entri kamus mandiri yang diajukan Admin.
+- **Penjelasan Kode:**
+  - `approve(Vocabulary $entry)`: Memastikan entri adalah kamus mandiri yang sedang berstatus `pending_review`, lalu mengubah `validation_status` menjadi `ContentStatus::Approved` agar langsung tayang di kamus Pelajar.
+  - `requestChanges(Vocabulary $entry)`: Menjalankan penjagaan yang sama lalu mengembalikan `validation_status` ke `ContentStatus::ChangesRequested`. Komentar `// shortcut:` mencatat batas desain bahwa tabel `vocabularies` belum memiliki kolom `review_note`.
+- **Breakdown Query & Skema/Transaksi:**
+  - `ensureEntry($entry)` memicu `abort_if($entry->first_lesson_id !== null, 404)` sehingga kosakata internal materi pelajaran tidak dapat dimutasi lewat endpoint kamus mandiri.
+  - `requirePending($entry, ...)` melempar `ValidationException` bila status bukan `ContentStatus::PendingReview`, lalu `$entry->update(...)` mengeksekusi satu query `UPDATE vocabularies SET validation_status = ? WHERE id = ?` secara atomik.
+
+#### 4. `resources/js/Layouts/AppLayout.jsx` `[UBAH]`
+
+Perbarui `resources/js/Layouts/AppLayout.jsx` dalam tiga bagian berjangkar berikut:
+
+**a. Impor ikon `ClipboardCheck`, `History`, dan `Eye` dari `lucide-react`:**
+
+```jsx
+import {
+    BookOpen,
+    BookMarked,
+    User,
+    // + TAMBAHKAN ikon navigasi Panel Validator dan Mode Pratinjau
+    ClipboardCheck,
+    History,
+    Eye,
+    LayoutDashboard,
+    Layers,
+```
+
+**Penjelasan Kode — `resources/js/Layouts/AppLayout.jsx` (impor ikon)**
+- **Fungsi & Tujuan:** Mengimpor tiga ikon Lucide (`ClipboardCheck`, `History`, `Eye`) yang dipakai oleh menu Panel Validator, tautan Mode Pratinjau Admin, dan banner pratinjau.
+- **Penjelasan Kode:**
+  - Ketiga ikon diimpor bersama ikon navigasi lain dari `lucide-react` sehingga *tree-shaking* Vite tetap optimal.
+- **Breakdown Query & Skema/Transaksi:** Tidak ada query atau transaksi database karena hanya merupakan impor ikon komponen antarmuka React.
+
+**b. Tambah item `Mode Pratinjau` di menu `admin` dan cabang `role === 'validator'` pada `getNavConfig()`:**
+
+```jsx
+            sidebarItems: [
+                { label: 'Ringkasan', href: '/admin', match: '/admin', exact: true, Icon: LayoutDashboard },
+                { label: 'Kurikulum', href: '/admin/units', matches: ['/admin/units', '/admin/lessons', '/admin/quizzes'], Icon: Layers },
+                { label: 'Kamus', href: '/admin/kamus', match: '/admin/kamus', Icon: BookMarked },
+                { label: 'Validator', href: '/admin/validators', match: '/admin/validators', Icon: Users },
+                // + TAMBAHKAN item Mode Pratinjau pada sidebar Admin
+                { label: 'Mode Pratinjau', href: '/preview', match: '/preview', Icon: Eye },
+            ],
+        };
+    }
+
+    // + TAMBAHKAN cabang konfigurasi navigasi Panel Validator (mobile tabs & sidebar)
+    if (role === 'validator') {
+        return {
+            sectionLabel: 'PANEL VALIDATOR',
+            mobileTabs: [
+                { label: 'Antrean', href: '/validator', match: '/validator', exact: true, Icon: ClipboardCheck },
+                { label: 'Riwayat', href: '/validator/riwayat', match: '/validator/riwayat', Icon: History },
+                { label: 'Kamus', href: '/validator/kamus', match: '/validator/kamus', Icon: BookMarked },
+                { label: 'Pratinjau', href: '/preview', match: '/preview', Icon: Eye },
+            ],
+            sidebarItems: [
+                { label: 'Antrean Tinjauan', href: '/validator', match: '/validator', exact: true, Icon: ClipboardCheck },
+                { label: 'Riwayat Validasi', href: '/validator/riwayat', match: '/validator/riwayat', Icon: History },
+                { label: 'Kamus Referensi', href: '/validator/kamus', match: '/validator/kamus', Icon: BookMarked },
+                { label: 'Mode Pratinjau', href: '/preview', match: '/preview', Icon: Eye },
+            ],
+        };
+    }
+
+    return {
+        sectionLabel: 'BELAJAR PASAN',
+```
+
+**Penjelasan Kode — `resources/js/Layouts/AppLayout.jsx` (`getNavConfig`)**
+- **Fungsi & Tujuan:** Menyediakan navigasi sidebar desktop dan bilah tab bawah mobile (`4` kolom) untuk peran `validator`, sekaligus menambahkan pintu masuk **Mode Pratinjau** di sidebar `admin`.
+- **Penjelasan Kode:**
+  - Cabang `role === 'validator'` menampilkan 4 tujuan utama: Antrean (`/validator`), Riwayat (`/validator/riwayat`), Kamus (`/validator/kamus`), dan Pratinjau (`/preview`).
+  - `exact: true` pada rute `/validator` memastikan tab Antrean tidak ikut aktif saat Validator sedang membuka `/validator/riwayat` atau `/validator/kamus`.
+- **Breakdown Query & Skema/Transaksi:** Tidak ada query SQL atau mutasi DB di `getNavConfig()`; navigasi dibentuk murni dari string `role` pada shared prop `auth.user`.
+
+**c. Tambah props `isPreview` & `previewControls`, tombol header mobile `Pratinjau` untuk `admin`, dan banner sticky `isPreview`:**
+
+```jsx
+export default function AppLayout({
+    children,
+    rightRail = null,
+    // + TAMBAHKAN props Mode Pratinjau pada AppLayout
+    isPreview = false,
+    previewControls = null,
+}) {
+    const { url, props } = usePage();
+    const user = props.auth?.user;
+    const flash = props.flash || {};
+    const role = user?.role || 'learner';
+    const nav = getNavConfig(role);
+    // + TAMBAHKAN tujuan tautan Keluar Pratinjau sesuai peran pengguna
+    const exitPreviewHref = role === 'admin' ? '/admin' : '/validator';
+```
+
+**Penjelasan Kode — `resources/js/Layouts/AppLayout.jsx` (props pratinjau & `exitPreviewHref`)**
+- **Fungsi & Tujuan:** Menambahkan dukungan props `isPreview` dan `previewControls` pada `AppLayout` serta menghitung tujuan tombol keluar pratinjau sesuai peran pengguna.
+- **Penjelasan Kode:**
+  - `isPreview` mengaktifkan banner pratinjau sticky, sedangkan `previewControls` menyediakan slot tombol filter dari halaman pratinjau (`PreviewPath.jsx`).
+  - `exitPreviewHref` mengembalikan `admin` ke `/admin` dan `validator` ke `/validator`.
+- **Breakdown Query & Skema/Transaksi:** Tidak ada query atau transaksi database; penentuan URL keluar dibentuk murni dari `role` pada shared prop `auth.user`.
+
+**d. Tambah tombol cepat `Pratinjau` di header mobile `admin` dan banner sticky `isPreview` tepat di atas `<main>`:**
+
+```jsx
+                    <div className="flex items-center gap-2">
+                        {role === 'learner' && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-accent text-ink text-xs font-bold">
+                                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                                {user?.total_xp ?? 0} XP
+                            </span>
+                        )}
+                        {/* + TAMBAHKAN tombol cepat Pratinjau di header mobile Admin */}
+                        {role === 'admin' && (
+                            <Link
+                                href="/preview"
+                                className="inline-flex items-center gap-1 min-h-11 px-2.5 rounded-[12px] text-xs font-semibold text-ink hover:bg-surface-soft"
+                            >
+                                <Eye className="w-4 h-4" aria-hidden="true" />
+                                <span>Pratinjau</span>
+                            </Link>
+                        )}
+                        {(role === 'admin' || role === 'validator') && (
+                            <button
+                                type="button"
+                                onClick={handleLogout}
+                                className="inline-flex items-center gap-1 min-h-11 px-2.5 rounded-[12px] text-xs font-semibold text-brand hover:bg-brand-tint"
+                            >
+                                <LogOut className="w-4 h-4" aria-hidden="true" />
+                                <span>Keluar</span>
+                            </button>
+                        )}
+                    </div>
+                </header>
+
+                {/* + TAMBAHKAN banner sticky Mode Pratinjau stateless */}
+                {/* Preview Sticky Banner */}
+                {isPreview && (
+                    <div
+                        role="region"
+                        aria-label="Mode Pratinjau"
+                        className="sticky top-14 md:top-0 z-20 bg-accent-tint border-b-2 border-accent-border px-4 sm:px-6 py-2.5"
+                    >
+                        <div className="max-w-[1280px] mx-auto flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-2 text-sm font-bold text-ink">
+                                <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                <span>Mode Pratinjau: progres tidak disimpan</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                {previewControls}
+                                <Link
+                                    href={exitPreviewHref}
+                                    className="inline-flex items-center justify-center min-h-11 px-3.5 rounded-[12px] bg-surface border border-accent-border text-xs font-bold text-ink hover:bg-surface-soft"
+                                >
+                                    Keluar Pratinjau
+                                </Link>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {/* Main Content Container */}
+```
+
+**Penjelasan Kode — `resources/js/Layouts/AppLayout.jsx` (header mobile & banner `isPreview`)**
+- **Fungsi & Tujuan:** Memberikan akses cepat ke Mode Pratinjau di layar kecil untuk Admin serta menampilkan penanda visual permanen (`sticky`) selama Admin atau Validator berada di `/preview`.
+- **Penjelasan Kode:**
+  - `exitPreviewHref` mengembalikan Admin ke `/admin` dan Validator ke `/validator` saat menekan **Keluar Pratinjau**.
+  - Tombol mobile **Pratinjau** (`min-h-11` ≥ 44px) hanya muncul untuk `role === 'admin'` karena Validator sudah memiliki tab **Pratinjau** pada bilah bawah mobile.
+  - Banner `isPreview` memakai warna token `--color-accent-tint` dan `--color-ink` (kontras tinggi), merender slot `previewControls` (seperti toggle filter di `PreviewPath.jsx`), dan bertumpu tepat di bawah top bar pada layar kecil (`top-14 md:top-0`).
+- **Breakdown Query & Skema/Transaksi:** Tidak ada query atau transaksi DB pada komponen layout ini; kontrol hanya menavigasi rute Inertia.
+
+### Checkpoint Verifikasi
+
+Pastikan berkas PHP yang baru dibuat dan diubah pada Task 9.1 bebas galat sintaks:
+
+```bash
+php -l app/Policies/ReviewPolicy.php
+php -l app/Services/ContentValidationService.php
+php -l app/Services/DictionaryService.php
+```
+
+**Penjelasan Kode — Pemeriksaan Sintaks Task 9.1**
+- **Fungsi & Tujuan:** Memastikan tidak ada kesalahan tanda baca, namespace, atau tipe parameter sebelum melanjutkan ke controller Validator.
+- **Penjelasan Kode:**
+  - `php -l` mem-parse berkas PHP tanpa mengeksekusi aplikasi.
+- **Breakdown Query & Skema/Transaksi:** Tidak menjalankan migrasi maupun query ke database.
+
+---
+
+## Task 9.2: Antrean Tinjauan & Riwayat Validasi (`ReviewQueue` & `ReviewHistory`)
+
+### Tujuan dan Konsep
+
+Saat Admin mengajukan pelajaran atau kuis bagian, `ContentValidationService::submitForReview()` mencatat baris baru di tabel `content_reviews` berstatus `pending`. Halaman **Antrean Tinjauan (`/validator`)** menyajikan statistik empat status (`pending`, `approved`, `changes_requested`, `total`), filter tab interaktif, tombol menuju Mode Pratinjau, dan daftar paket konten untuk diperiksa. Sementara itu, halaman **Riwayat Validasi (`/validator/riwayat`)** menyajikan jejak audit keputusan yang sudah selesai diproses (`status != pending`), urut dari keputusan terbaru (`reviewed_at DESC`), lengkap dengan nama peninjau dan `review_note`.
+
+### Berkas yang Dibuat atau Diubah
+
+- `app/Http/Controllers/Validator/ReviewQueueController.php` `[BARU]`
+- `resources/js/Pages/Validator/ReviewQueue.jsx` `[BARU]`
+- `app/Http/Controllers/Validator/ReviewHistoryController.php` `[BARU]`
+- `resources/js/Pages/Validator/ReviewHistory.jsx` `[BARU]`
+
+### Langkah dan Kode Lengkap
+
+#### 1. `app/Http/Controllers/Validator/ReviewQueueController.php` `[BARU]`
 
 ```php
 <?php
@@ -115,16 +456,16 @@ class ReviewQueueController extends Controller
 ```
 
 **Penjelasan Kode — `app/Http/Controllers/Validator/ReviewQueueController.php`**
-- **Fungsi & Tujuan:** Menjadi controller pintu masuk utama Panel Validator (`/validator`) yang menyajikan statistik ringkas jumlah pengajuan tinjauan per status serta daftar paket konten (`lesson` maupun `quiz`) yang perlu atau sudah ditinjau.
+- **Fungsi & Tujuan:** Menjadi controller pintu masuk Panel Validator (`/validator`) yang menyajikan statistik jumlah pengajuan tinjauan per status serta daftar paket konten (`lesson` maupun `quiz`).
 - **Penjelasan Kode:**
-  - `index(Request $request): Response`: membaca parameter query `?status` dengan nilai bawaan `'pending'`, menyiapkan array `$counts` untuk keempat metrik ringkasan (`pending`, `approved`, `changes_requested`, `total`), lalu memetakan koleksi `ContentReview` menjadi payload seragam bagi Inertia `Validator/ReviewQueue`.
-  - **Penyatuan target polimorfik ringan:** karena tabel `content_reviews` memakai dua kolom nullable (`lesson_id` dan `quiz_id`), closure `map()` memeriksa `$review->lesson_id !== null` untuk menentukan `type` (`'lesson'` atau `'quiz'`) dan mengambil objek `$target` (`$review->lesson` atau `$review->quiz`). Dengan begitu, setiap item selalu memiliki kunci konsisten (`id`, `type`, `target_id`, `title`, `unit_title`, `unit_order`, `content_version`, `status`, `submitted_by`, `submitted_at`, `review_note`) yang diakhiri `->values()` agar indeks array JSON rapi.
-- **Breakdown Query & Transaksi:**
-  - **4 query agregasi `$counts`:** masing-masing `ContentReview::where('status', ReviewStatus::Pending)->count()`, `ReviewStatus::Approved`, `ReviewStatus::ChangesRequested`, dan `ContentReview::count()` selalu menghitung keseluruhan tabel `content_reviews` terlepas dari tab filter yang aktif, sehingga angka pada kartu statistik dan label tab tetap akurat saat Validator berpindah tab.
-  - **Eager loading daftar antrean:** `ContentReview::with(['lesson.unit:id,title,order_number', 'quiz.unit:id,title,order_number', 'submitter:id,full_name'])->orderByDesc('submitted_at')` mencegah masalah N+1 dengan proyeksi kolom minimal pada relasi `unit` dan `submitter`, lalu mengurutkan pengajuan terbaru di atas.
-  - **Filter status *whitelist*:** blok `if (in_array($statusFilter, ['pending', 'approved', 'changes_requested'], true))` hanya menambahkan `->where('status', $statusFilter)` jika nilai query valid; jika bernilai `'all'` atau nilai lain di luar daftar putih, seluruh baris dikembalikan. Tidak ada operasi `INSERT`/`UPDATE` atau transaksi DB di controller ini (murni *read-only*).
+  - `index(Request $request): Response`: Membaca query `?status` dengan bawaan `'pending'`, menghitung ringkasan `$counts`, dan memetakan baris `ContentReview` menjadi struktur payload seragam untuk `Validator/ReviewQueue`.
+  - Karena `content_reviews` memakai dua foreign key nullable (`lesson_id` dan `quiz_id`), `$isLesson = $review->lesson_id !== null` menyatukan metadata target (`type`, `target_id`, `title`, `unit_title`, `unit_order`) sebelum memanggil `->values()`.
+- **Breakdown Query & Skema/Transaksi:**
+  - **4 query agregasi `$counts`:** Menghitung seluruh baris tabel `content_reviews` per status (`Pending`, `Approved`, `ChangesRequested`, dan total) agar angka kartu statistik tidak berubah saat filter tab diganti.
+  - **Eager loading daftar antrean:** `ContentReview::with(['lesson.unit:id,title,order_number', 'quiz.unit:id,title,order_number', 'submitter:id,full_name'])->orderByDesc('submitted_at')` mencegah query N+1 dengan proyeksi kolom minimal.
+  - **Filter status *whitelist*:** Hanya nilai `'pending'`, `'approved'`, atau `'changes_requested'` yang ditambahkan ke klausa `where('status', $statusFilter)`; nilai `'all'` menampilkan seluruh baris. Murni *read-only* tanpa transaksi tulis.
 
-3. Buat berkas `resources/js/Pages/Validator/ReviewQueue.jsx` dengan isi lengkap berikut:
+#### 2. `resources/js/Pages/Validator/ReviewQueue.jsx` `[BARU]`
 
 ```jsx
 import React from 'react';
@@ -254,13 +595,13 @@ export default function ReviewQueue({ counts, reviews, active_filter }) {
 ```
 
 **Penjelasan Kode — `resources/js/Pages/Validator/ReviewQueue.jsx`**
-- **Fungsi & Tujuan:** Halaman React utama Panel Validator yang menampilkan 4 kartu ringkasan status, tab filter interaktif, tautan cepat menuju Mode Pratinjau (`/preview`), serta daftar kartu pengajuan paket konten.
+- **Fungsi & Tujuan:** Antarmuka utama Panel Validator untuk memantau beban antrean tinjauan, menyaring status pengajuan, membuka Mode Pratinjau, dan masuk ke halaman pemeriksaan paket konten.
 - **Penjelasan Kode:**
-  - Menerima props `{ counts, reviews, active_filter }` dari `ReviewQueueController::index()` dan merangkai array `tabs` yang menyisipkan angka jumlah langsung pada setiap label tab.
-  - **Kartu metrik & tombol header:** tombol `TactileButton` varian `accent` mengarahkan langsung ke `/preview`. Empat kartu ringkasan memakai token desain semantik Tailwind v4 (`bg-accent-tint`, `bg-success-tint`, `bg-brand-tint`, `bg-surface`) dipadukan ikon Lucide (`Clock`, `CheckCircle2`, `AlertTriangle`, `ClipboardList`) ber-`aria-hidden="true"`.
-  - **Interaksi tab & daftar paket:** setiap tombol tab memiliki `min-h-11` (target sentuh minimal 44px) dan memicu `router.get('/validator', { status: tab.key })`. Ketika `reviews.length === 0`, komponen `<EmptyState />` ditampilkan; jika ada data, setiap kartu menampilkan `unit_title`, jenis paket (`Pelajaran` / `Kuis Bagian`), versi konten (`v{content_version}`), `<StatusBadge status={item.status} />`, nama pengaju + waktu pengajuan, serta tombol **Periksa Paket** menuju `/validator/reviews/${item.type}/${item.target_id}`.
+  - Menerima props `{ counts, reviews, active_filter }` dan menampilkan 4 kartu statistik bertoken warna hangat (`bg-accent-tint`, `bg-success-tint`, `bg-brand-tint`, `bg-surface`) lengkap dengan ikon dan label teks.
+  - Tombol filter tab (`min-h-11` ≥ 44px) memanggil `router.get('/validator', { status: tab.key })`. Bila `reviews.length === 0`, komponen `<EmptyState />` ditampilkan; sebaliknya, setiap kartu menampilkan metadata versi, `<StatusBadge />`, serta tombol **Periksa Paket** ke `/validator/reviews/${item.type}/${item.target_id}`.
+- **Breakdown Query & Skema/Transaksi:** Komponen React *stateless* yang hanya merender props Inertia dari `ReviewQueueController::index()` dan memicu navigasi `GET` Inertia saat tab filter diklik.
 
-4. Buat berkas `app/Http/Controllers/Validator/ReviewHistoryController.php` dengan isi lengkap berikut:
+#### 3. `app/Http/Controllers/Validator/ReviewHistoryController.php` `[BARU]`
 
 ```php
 <?php
@@ -311,14 +652,14 @@ class ReviewHistoryController extends Controller
 ```
 
 **Penjelasan Kode — `app/Http/Controllers/Validator/ReviewHistoryController.php`**
-- **Fungsi & Tujuan:** Controller halaman `/validator/riwayat` yang menyediakan jejak audit (*audit trail*) seluruh keputusan validasi yang sudah selesai diproses oleh Validator.
+- **Fungsi & Tujuan:** Controller halaman `/validator/riwayat` yang menyediakan jejak audit seluruh keputusan validasi yang telah selesai diproses.
 - **Penjelasan Kode:**
-  - `index(): Response`: mengambil seluruh baris `ContentReview` non-`pending`, memetakan target polimorfik (`lesson` vs `quiz`) dengan pola yang sama seperti `ReviewQueueController`, lalu menyertakan `review_note`, `reviewer_name`, dan `reviewed_at` (format `toDateTimeString()`) untuk dirender oleh `Validator/ReviewHistory`.
-- **Breakdown Query & Transaksi:**
-  - **Query riwayat keputusan:** `ContentReview::with(['lesson.unit:id,title', 'quiz.unit:id,title', 'reviewer:id,full_name'])->where('status', '!=', ReviewStatus::Pending)->orderByDesc('reviewed_at')->get()`.
-  - Klausa `where('status', '!=', ReviewStatus::Pending)` menyaring hanya keputusan final (`approved` dan `changes_requested`), sedangkan `orderByDesc('reviewed_at')` memastikan keputusan yang paling baru diproses muncul di urutan teratas (berbeda dari antrean aktif yang memakai `submitted_at`). Relasi `reviewer:id,full_name` di-*eager load* dengan proyeksi kolom eksplisit untuk menampilkan nama Validator pemutus tanpa N+1. Controller ini sepenuhnya *read-only* tanpa transaksi.
+  - `index(): Response`: Mengambil baris `ContentReview` non-`pending`, menyamakan bentuk target (`lesson` atau `quiz`), lalu mengirim `review_note`, `reviewer_name`, dan `reviewed_at` ke halaman `Validator/ReviewHistory`.
+- **Breakdown Query & Skema/Transaksi:**
+  - `ContentReview::with(['lesson.unit:id,title', 'quiz.unit:id,title', 'reviewer:id,full_name'])->where('status', '!=', ReviewStatus::Pending)->orderByDesc('reviewed_at')->get()`.
+  - Klausa `where('status', '!=', ReviewStatus::Pending)` menyaring hanya keputusan final (`approved` dan `changes_requested`), sedangkan `orderByDesc('reviewed_at')` menempatkan keputusan terbaru di baris teratas. Murni *read-only* tanpa transaksi.
 
-5. Buat berkas `resources/js/Pages/Validator/ReviewHistory.jsx` dengan isi lengkap berikut:
+#### 4. `resources/js/Pages/Validator/ReviewHistory.jsx` `[BARU]`
 
 ```jsx
 import React from 'react';
@@ -377,39 +718,47 @@ export default function ReviewHistory({ history }) {
 ```
 
 **Penjelasan Kode — `resources/js/Pages/Validator/ReviewHistory.jsx`**
-- **Fungsi & Tujuan:** Halaman React untuk menampilkan kronologi keputusan persetujuan dan permintaan revisi secara ringkas dan mudah diaudit.
+- **Fungsi & Tujuan:** Menampilkan kronologi keputusan validasi secara ringkas dan mudah diaudit oleh Validator.
 - **Penjelasan Kode:**
-  - Menerima prop `{ history }` dan membungkus konten dalam `AppLayout` dengan `<Head title="Riwayat Validasi" />`.
-  - Jika `history.length === 0`, menampilkan `<EmptyState />` dengan pesan informatif. Jika tersedia data, merender daftar kartu berisi judul paket, `<StatusBadge status={item.status} />`, timestamp `item.reviewed_at`, metadata `unit_title | Pelajaran/Kuis Bagian v{content_version} | Oleh {reviewer_name || 'Validator'}`, serta kotak catatan `item.review_note` yang hanya dirender secara kondisional (`{item.review_note && (...)}`) bila catatan tidak kosong.
+  - Merender `<EmptyState />` ketika `history.length === 0`, atau daftar kartu berisi judul paket, `<StatusBadge status={item.status} />`, waktu putusan (`reviewed_at`), metadata peninjau, serta blok catatan revisi `item.review_note` secara kondisional.
+- **Breakdown Query & Skema/Transaksi:** Komponen presentasi React tanpa query database langsung; data bersumber penuh dari prop `history`.
 
 ### Checkpoint Verifikasi
 
-Pastikan kelima berkas (`ReviewPolicy.php`, `ReviewQueueController.php`, `ReviewQueue.jsx`, `ReviewHistoryController.php`, `ReviewHistory.jsx`) sudah tersimpan dan lolos pemeriksaan sintaks PHP:
+Pastikan kedua controller baru pada Task 9.2 bebas galat sintaks PHP:
 
 ```bash
-php -l app/Policies/ReviewPolicy.php
 php -l app/Http/Controllers/Validator/ReviewQueueController.php
 php -l app/Http/Controllers/Validator/ReviewHistoryController.php
 ```
 
+**Penjelasan Kode — Pemeriksaan Sintaks Task 9.2**
+- **Fungsi & Tujuan:** Memvalidasi sintaks `ReviewQueueController` dan `ReviewHistoryController` sebelum melangkah ke detail tinjauan.
+- **Penjelasan Kode:**
+  - Menjalankan linter CLI PHP pada dua berkas controller baru.
+- **Breakdown Query & Skema/Transaksi:** Tidak ada eksekusi SQL maupun perubahan skema database.
+
 ---
 
-## Task 9.2: Membangun Halaman Detail Pemeriksaan Konten dan Keputusan Validasi
+## Task 9.3: Detail Pemeriksaan Konten & Kamus Referensi Validator
 
 ### Tujuan dan Konsep
 
-Saat Validator menekan tombol **Periksa Paket** di halaman antrean, aplikasi membuka `/validator/reviews/{type}/{id}` dengan `type` bernilai `'lesson'` atau `'quiz'`. Berbeda dari sisi Pelajar yang dilarang keras menerima kunci jawaban, peran Validator justru **wajib** melihat materi lengkap beserta kunci jawaban dan pembahasan agar dapat memverifikasi ketepatan Bahasa Pasan sebelum disetujui.
+Task ini membangun dua fitur inti pengambilan keputusan Validator:
 
-Halaman **Detail Pemeriksaan (`ReviewDetail`)** menyajikan dua tab untuk paket pelajaran (**Materi & Kosakata** serta **Soal & Kunci Jawaban**) atau langsung daftar soal untuk paket kuis bagian dengan memanfaatkan komponen `<QuestionSummary />`. Jika status tinjauan masih `pending`, form keputusan di bagian bawah memungkinkan Validator memilih **Setujui Konten** (catatan opsional) atau **Minta Revisi** (catatan `review_note` wajib minimal 3 karakter) yang diteruskan ke `ContentValidationService::approve()` dan `ContentValidationService::requestChanges()`.
+1. **Detail Pemeriksaan Paket (`ReviewDetail` di `/validator/reviews/{type}/{id}`):** Berbeda dari sisi Pelajar yang dilarang keras menerima kunci jawaban, Validator **wajib** melihat materi, kosakata, contoh kalimat, soal, pembahasan, dan kunci jawaban (`answer_key`) melalui komponen `<QuestionSummary />` agar dapat memverifikasi keakuratan Bahasa Pasan sebelum memutuskan **Setujui Konten** (catatan opsional) atau **Minta Revisi** (catatan wajib minimal 3 karakter).
+2. **Kamus Referensi Validator (`ReferenceDictionary` di `/validator/kamus`):** Memungkinkan Validator mencari kosakata kamus mandiri, menyaring status (`all`, `pending_review`, `approved`, `changes_requested`, `draft`), lalu memanggil `DictionaryService::approve()` atau `DictionaryService::requestChanges()`.
 
 ### Berkas yang Dibuat atau Diubah
 
 - `app/Http/Controllers/Validator/ReviewDetailController.php` `[BARU]`
 - `resources/js/Pages/Validator/ReviewDetail.jsx` `[BARU]`
+- `app/Http/Controllers/Validator/ReferenceDictionaryController.php` `[BARU]`
+- `resources/js/Pages/Validator/ReferenceDictionary.jsx` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
-1. Buat berkas `app/Http/Controllers/Validator/ReviewDetailController.php` dengan isi lengkap berikut:
+#### 1. `app/Http/Controllers/Validator/ReviewDetailController.php` `[BARU]`
 
 ```php
 <?php
@@ -571,18 +920,16 @@ class ReviewDetailController extends Controller
 ```
 
 **Penjelasan Kode — `app/Http/Controllers/Validator/ReviewDetailController.php`**
-- **Fungsi & Tujuan:** Menangani tampilan detail paket konten yang diajukan (`/validator/reviews/{type}/{id}`) lengkap dengan materi, kosakata, contoh kalimat, soal, dan kunci jawaban, serta memproses keputusan Validator (`approve` dan `requestChanges`) melalui `ContentValidationService`.
+- **Fungsi & Tujuan:** Menyajikan paket lengkap pelajaran atau kuis bagian (beserta kunci jawaban dan pembahasan) kepada Validator di `/validator/reviews/{type}/{id}` dan meneruskan keputusan `approve` / `requestChanges` ke `ContentValidationService`.
 - **Penjelasan Kode:**
-  - `__construct(private ContentValidationService $validationService)`: menyuntikkan service domain agar controller tetap tipis (*thin controller*) dan seluruh logika transisi status tetap terpusat di lapisan Service.
-  - `show(string $type, string $id): Response`: memvalidasi parameter `$type` harus bernilai `'lesson'` atau `'quiz'` (selain itu langsung `abort(404)`). Untuk `'lesson'`, menyusun `$package` berisi daftar `activities` terurut beserta `material` (`content`, `explanation`, `vocabularies`, `examples`) dan `questions` lengkap dengan `answer_key` serta `explanation`. Untuk `'quiz'`, menyusun `$package` berisi daftar `questions` lengkap dengan `primary_lesson_title`, `answer_key`, dan `explanation`. Akhirnya merender `Validator/ReviewDetail` dengan props `review` dan `package`.
-  - `approve(Request $request, ContentReview $review): RedirectResponse`: memvalidasi `review_note` secara opsional (`['nullable', 'string', 'max:2000']`), memanggil `$this->validationService->approve($review, $request->user()->profile, $validated['review_note'] ?? null)`, lalu mengarahkan kembali ke `validator.queue` dengan flash sukses.
-  - `requestChanges(Request $request, ContentReview $review): RedirectResponse`: mewajibkan `review_note` minimal 3 karakter (`['required', 'string', 'min:3', 'max:2000']`), memanggil `$this->validationService->requestChanges($review, $request->user()->profile, $validated['review_note'])`, lalu mengarahkan kembali ke `validator.queue`.
-- **Breakdown Query & Transaksi:**
-  - **Eager loading `answerKey` khusus Validator:** pada cabang `'lesson'`, `Lesson::with(['unit:id,title,order_number', 'activities' => fn ($q) => $q->orderBy('order_number'), 'activities.material.vocabularies', 'activities.material.examples', 'activities.questions.answerKey'])->findOrFail($id)` memuat relasi `answerKey` secara eksplisit. Pada cabang `'quiz'`, `UnitQuiz::with(['unit:id,title,order_number', 'questions' => fn ($q) => $q->orderBy('order_number'), 'questions.primaryLesson:id,title,order_number', 'questions.answerKey'])->findOrFail($id)` melakukan hal serupa. Eager loading `answerKey` diizinkan **khusus** pada controller Validator (dan dilarang keras di sisi Learner) karena Validator memang bertugas memverifikasi kebenaran kunci jawaban.
-  - **Prioritas pemilihan baris `ContentReview` aktif:** baik cabang lesson maupun quiz mengeksekusi `ContentReview::where('lesson_id'|'quiz_id', ...)->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")->orderByDesc('submitted_at')->firstOrFail()`. Karena satu konten bisa diajukan ulang berkali-kali, ekspresi `CASE WHEN` memastikan baris berstatus `'pending'` selalu didahulukan sebelum riwayat pengajuan sebelumnya.
-  - **Transaksi atomik pada `approve()` dan `requestChanges()`:** kedua aksi mendelegasikan mutasi ke `ContentValidationService` yang membungkus operasi dalam `DB::transaction()`: memperbarui baris `content_reviews` (`status`, `reviewed_by`, `review_note`, `reviewed_at`), memperbarui kolom `status` pada model target (`lessons` atau `unit_quizzes`) menjadi `approved` atau `changes_requested`, serta menyinkronkan `validation_status` pada kosakata materi lesson terkait (`syncLessonVocabulariesStatus()`). Dengan transaksi atomik, tidak mungkin `content_reviews` berubah status tanpa diikuti pembaruan status konten targetnya.
+  - `show(string $type, string $id)`: Menolak `$type` selain `'lesson'` atau `'quiz'` dengan `abort(404)`. Untuk `'lesson'`, menyusun aktivitas terurut lengkap dengan materi, kosakata, contoh kalimat, dan soal berikut `answer_key`. Untuk `'quiz'`, menyusun daftar soal lengkap dengan `primary_lesson_title` dan `answer_key`.
+  - `approve()` & `requestChanges()`: Memvalidasi `review_note` (opsional pada `approve`, wajib minimal 3 karakter pada `requestChanges`), mendelegasikan mutasi ke `$this->validationService`, dan mengalihkan ke `validator.queue`.
+- **Breakdown Query & Skema/Transaksi:**
+  - **Eager loading `answerKey` khusus Validator:** Pada controller Validator ini relasi `activities.questions.answerKey` dan `questions.answerKey` memang sengaja di-*eager load* karena Validator bertugas memeriksa kebenaran kunci jawaban (berbeda dari sisi Pelajar yang dilarang keras mengirim `answer_key`).
+  - **Prioritas baris `ContentReview` aktif:** `orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")->orderByDesc('submitted_at')` memastikan pengajuan yang masih menunggu selalu didahulukan sebelum riwayat revisi terdahulu.
+  - **Transaksi atomik:** Mutasi status `content_reviews`, target (`lessons` / `unit_quizzes`), dan `vocabularies` dijalankan di dalam `DB::transaction()` milik `ContentValidationService`.
 
-2. Buat berkas `resources/js/Pages/Validator/ReviewDetail.jsx` dengan isi lengkap berikut:
+#### 2. `resources/js/Pages/Validator/ReviewDetail.jsx` `[BARU]`
 
 ```jsx
 import React, { useState } from 'react';
@@ -789,89 +1136,14 @@ export default function ReviewDetail({ review, package: pkg }) {
 ```
 
 **Penjelasan Kode — `resources/js/Pages/Validator/ReviewDetail.jsx`**
-- **Fungsi & Tujuan:** Antarmuka pemeriksaan mendalam bagi Validator untuk menelaah materi, kosakata, contoh kalimat, soal, kunci jawaban, dan pembahasan, sekaligus menyediakan panel keputusan validasi saat tinjauan masih berstatus `pending`.
+- **Fungsi & Tujuan:** Antarmuka pemeriksaan paket pelajaran atau kuis bagian yang memperlihatkan materi, kosakata, contoh kalimat, serta daftar soal beserta kunci jawaban dan form keputusan Validator.
 - **Penjelasan Kode:**
-  - Menerima props `{ review, package: pkg }` (menggunakan alias `pkg` karena `package` adalah *reserved word* JavaScript). State lokal `tab` diinisialisasi ke `'materials'` untuk pelajaran atau langsung `'questions'` untuk kuis; `useForm({ review_note: review.review_note || '' })` mengelola input catatan, status `processing`, dan pesan validasi `errors.review_note`.
-  - `isPending = review.status === 'pending'` mengontrol visibilitas panel keputusan, sedangkan `questionsList` meratakan soal dari seluruh aktivitas pelajaran (`pkg.activities.flatMap((a) => a.questions)`) atau memakai `pkg.questions` untuk kuis.
-  - **Navigasi & pratinjau cepat:** tautan kembali ke `/validator` (`min-h-11`), tombol **Uji di Mode Pratinjau** (`href={pkg.type === 'lesson' ? '/preview/lessons/' + pkg.id : '/preview'}`), serta kotak peringatan peran (`ShieldAlert`) yang menegaskan batas wewenang Validator (menyetujui/meminta revisi, bukan menerbitkan).
-  - **Tab Materi & Soal:** untuk pelajaran, menyediakan `role="tablist"` dengan tab `Materi & Kosakata` (memfilter `activity_type === 'material'` lalu menampilkan `content`, `explanation`, grid `vocabularies`, dan daftar `examples`) dan tab `Soal & Kunci Jawaban ({questionsList.length})`. Setiap soal dirender memakai `<QuestionSummary question={q} />` (yang menampilkan opsi pilihan ganda, pasangan `matching`, rumpang `fill_blank`, dan sorotan kunci jawaban) plus metadata `questionTypeLabel(q.question_type)`, `points`, `primary_lesson_title`, dan `explanation`.
-  - **Panel Keputusan Validasi:** hanya dirender saat `isPending` bernilai `true`. Tombol **Minta Revisi** memanggil `post('/validator/reviews/${review.id}/request-changes')` dan tombol **Setujui Konten** memanggil `post('/validator/reviews/${review.id}/approve')`, keduanya dinonaktifkan saat `processing` untuk mencegah pengiriman ganda.
+  - Menggunakan state `tab` (`'materials'` atau `'questions'`) untuk paket pelajaran, dan langsung menampilkan tab `'questions'` untuk paket kuis.
+  - Memanfaatkan `QuestionSummary` dan `questionTypeLabel` dari Modul 07 untuk merender keempat tipe soal lengkap dengan kunci jawabannya, serta menyediakan tombol **Uji di Mode Pratinjau**.
+  - Saat `isPending` bernilai benar, form `useForm` menampilkan kolom `review_note`, pesan galat validasi server (`errors.review_note`), tombol **Minta Revisi**, dan tombol **Setujui Konten**.
+- **Breakdown Query & Skema/Transaksi:** Tidak menjalankan query database di sisi klien; pengiriman form memicu `POST` ke `ReviewDetailController::approve()` atau `requestChanges()`.
 
-### Checkpoint Verifikasi
-
-Pastikan kedua berkas sudah dibuat dan lolos pemeriksaan sintaks PHP:
-
-```bash
-php -l app/Http/Controllers/Validator/ReviewDetailController.php
-```
-
----
-
-## Task 9.3: Kamus Referensi & Keputusan Validator (`/validator/kamus`)
-
-### Tujuan dan Konsep
-
-Validator bertindak sebagai penjaga kualitas bahasa yang memeriksa entri kamus sebelum tampil ke Pelajar. Agar alur persetujuan tetap terpusat di lapisan Service, kita menambahkan method `approve()` dan `requestChanges()` pada `DictionaryService` dengan penjagaan status `pending_review`. Melalui `ReferenceDictionaryController`, Validator kemudian dapat melihat seluruh entri kamus mandiri (`Vocabulary::dictionary()`), mencari kata, menyaring berdasarkan status (`all`, `pending_review`, `approved`, `changes_requested`, `draft`), serta memutuskan entri yang berstatus `pending_review` lewat aksi Setujui (`approve`) atau Minta Revisi (`requestChanges`).
-
-Sesuai aturan domain, Validator tidak pernah menerbitkan pelajaran/kuis dan tidak mengubah isi kata kamus secara langsung; wewenangnya terbatas pada persetujuan atau pengembalian revisi agar integritas peran tetap terjaga.
-
-### Berkas yang Dibuat atau Diubah
-
-- `app/Services/DictionaryService.php` `[UBAH]` (tambahkan method `approve()` dan `requestChanges()` di bawah `cancelReview()`, sebelum `ensureEntry()`)
-- `app/Http/Controllers/Validator/ReferenceDictionaryController.php` `[BARU]`
-- `resources/js/Pages/Validator/ReferenceDictionary.jsx` `[BARU]`
-
-### Langkah dan Kode Lengkap
-
-#### 1. `app/Services/DictionaryService.php`
-
-Perbarui berkas `app/Services/DictionaryService.php` dengan menambahkan method `approve(Vocabulary $entry)` dan `requestChanges(Vocabulary $entry)` tepat di bawah `cancelReview()` dan sebelum `ensureEntry()`:
-
-```php
-    public function cancelReview(Vocabulary $entry): void
-    {
-        $this->ensureEntry($entry);
-        $this->requirePending($entry, 'Hanya entri berstatus Menunggu Tinjauan yang pengajuannya dapat dibatalkan.');
-
-        $entry->update(['validation_status' => ContentStatus::Draft]);
-    }
-
-    // + TAMBAHKAN method keputusan Validator tepat di bawah cancelReview() dan sebelum ensureEntry()
-    public function approve(Vocabulary $entry): void
-    {
-        $this->ensureEntry($entry);
-        $this->requirePending($entry, 'Hanya entri berstatus Menunggu Tinjauan yang dapat diputuskan.');
-
-        $entry->update(['validation_status' => ContentStatus::Approved]);
-    }
-
-    public function requestChanges(Vocabulary $entry): void
-    {
-        $this->ensureEntry($entry);
-        $this->requirePending($entry, 'Hanya entri berstatus Menunggu Tinjauan yang dapat diputuskan.');
-
-        // shortcut: tanpa catatan revisi (tabel vocabularies belum punya kolom catatan), tambahkan kolom review_note bila Validator perlu menulis alasan.
-        $entry->update(['validation_status' => ContentStatus::ChangesRequested]);
-    }
-
-    private function ensureEntry(Vocabulary $entry): void
-    {
-        abort_if($entry->first_lesson_id !== null, 404);
-    }
-```
-
-**Penjelasan Kode — `app/Services/DictionaryService.php` (penambahan `approve` & `requestChanges`)**
-- **Fungsi & Tujuan:** Menyediakan method domain bagi Validator untuk menyetujui (`approve`) atau meminta revisi (`requestChanges`) entri kamus mandiri yang diajukan Admin.
-- **Penjelasan Kode:**
-  - `approve(Vocabulary $entry): void`: memverifikasi bahwa `$entry` adalah entri kamus mandiri dan masih berstatus `pending_review`, lalu memperbarui `validation_status` menjadi `ContentStatus::Approved` agar langsung tayang di kamus Pelajar.
-  - `requestChanges(Vocabulary $entry): void`: menjalankan penjagaan yang sama lalu mengembalikan `validation_status` menjadi `ContentStatus::ChangesRequested` sehingga Admin dapat menyunting dan mengajukan ulang. Komentar `// shortcut:` mencatat batas desain bahwa tabel `vocabularies` belum memiliki kolom `review_note`.
-- **Breakdown Query & Transaksi:**
-  - `ensureEntry($entry)` menjalankan `abort_if($entry->first_lesson_id !== null, 404)` sehingga kosakata internal materi pelajaran tidak bisa dimutasi melalui endpoint kamus mandiri.
-  - `requirePending($entry, ...)` melempar `ValidationException` bila `validation_status !== ContentStatus::PendingReview`, kemudian `$entry->update(...)` menjalankan satu query `UPDATE vocabularies SET validation_status = ? WHERE id = ?` secara atomik pada baris tunggal.
-
-#### 2. `app/Http/Controllers/Validator/ReferenceDictionaryController.php`
-
-Buat berkas `app/Http/Controllers/Validator/ReferenceDictionaryController.php` dengan isi lengkap berikut:
+#### 3. `app/Http/Controllers/Validator/ReferenceDictionaryController.php` `[BARU]`
 
 ```php
 <?php
@@ -947,21 +1219,16 @@ class ReferenceDictionaryController extends Controller
 ```
 
 **Penjelasan Kode — `app/Http/Controllers/Validator/ReferenceDictionaryController.php`**
-- **Fungsi & Tujuan:** Menyediakan daftar kamus referensi Bahasa Pasan bagi Validator (`/validator/kamus`) beserta fitur pencarian, penyaringan status, dan endpoint keputusan validasi entri kamus mandiri (`approve` dan `requestChanges`) tanpa memberi hak ubah/hapus kata secara langsung.
+- **Fungsi & Tujuan:** Menyediakan daftar kamus referensi Bahasa Pasan bagi Validator (`/validator/kamus`) lengkap dengan pencarian, penyaringan status, dan aksi persetujuan/revisi entri kamus mandiri.
 - **Penjelasan Kode:**
-  - `__construct(private DictionaryService $dictionary)`: menyuntikkan `DictionaryService` agar seluruh aturan domain kamus (validasi entri kamus mandiri & status wajib `pending_review`) tetap ditegakkan di lapisan Service.
-  - `index(Request $request): Response`: menormalkan input query `q` (`trim(...)`) dan `status` (bawaan `'all'`), mengeksekusi query pada entri kamus mandiri, mengurutkan hasil secara alfabetis *case-insensitive* (`sortBy(fn (Vocabulary $v) => mb_strtolower($v->pasan_word))`), lalu memetakan kolom eksplisit (`id`, `pasan_word`, `indonesian_meaning`, `source_note`, `validation_status`) sebelum merender `Validator/ReferenceDictionary` bersama objek `filters`.
-  - `approve(Vocabulary $vocabulary): RedirectResponse`: memanggil `$this->dictionary->approve($vocabulary)` dan mengembalikan `back()->with('success', ...)` sehingga entri langsung berstatus `approved` dan tampil di kamus Pelajar.
-  - `requestChanges(Vocabulary $vocabulary): RedirectResponse`: memanggil `$this->dictionary->requestChanges($vocabulary)` dan mengembalikan `back()->with('success', ...)` agar entri kembali ke Admin untuk diperbaiki.
-- **Breakdown Query & Transaksi:**
-  - **Scope kamus mandiri (*read-only* pencarian):** `Vocabulary::dictionary()` menyaring hanya entri kamus mandiri (`first_lesson_id IS NULL`) sehingga kosakata internal materi pelajaran tidak tercampur di kamus referensi.
-  - **Pencarian dua kolom dengan pengelompokan `where(...)`:** saat `$q !== ''`, `$query->where(function ($sub) use ($q) { $sub->where('pasan_word', 'like', "%{$q}%")->orWhere('indonesian_meaning', 'like', "%{$q}%"); })` membungkus kondisi `OR` di dalam tanda kurung SQL agar tidak membocorkan filter `dictionary()` maupun filter `validation_status`.
-  - **Filter status *whitelist*:** `in_array($status, ['draft', 'pending_review', 'approved', 'changes_requested'], true)` memastikan hanya status valid yang masuk ke klausa `where('validation_status', $status)`.
-  - **Mutasi status via `DictionaryService`:** `approve()` dan `requestChanges()` mengeksekusi pengecekan `ensureEntry()` (`abort_if($entry->first_lesson_id !== null, 404)`) dan `requirePending()` (melempar `ValidationException` bila status bukan `pending_review`), lalu menjalankan satu query `UPDATE vocabularies SET validation_status = ...` secara atomik pada baris tunggal.
+  - `index(Request $request)`: Membaca parameter `?q` dan `?status`, menyusun daftar entri terurut alfabetis *case-insensitive*, dan merender `Validator/ReferenceDictionary`.
+  - `approve()` dan `requestChanges()`: Mendelegasikan pembaruan status ke `DictionaryService` tanpa memberi Validator hak mengubah atau menghapus isi entri kata secara langsung.
+- **Breakdown Query & Skema/Transaksi:**
+  - `Vocabulary::dictionary()` memfilter `first_lesson_id IS NULL` agar kosakata internal materi pelajaran tidak tercampur.
+  - Pencarian `$q` dibungkus dalam closure `where(function ($sub) ...)` agar operator `OR` antara `pasan_word` dan `indonesian_meaning` tidak membocorkan scope kamus mandiri maupun filter `validation_status`.
+  - Mutasi status dijalankan oleh `DictionaryService::approve()` / `requestChanges()` yang memvalidasi status wajib `pending_review` sebelum mengeksekusi `UPDATE vocabularies`.
 
-#### 3. `resources/js/Pages/Validator/ReferenceDictionary.jsx`
-
-Buat berkas `resources/js/Pages/Validator/ReferenceDictionary.jsx` dengan isi lengkap berikut:
+#### 4. `resources/js/Pages/Validator/ReferenceDictionary.jsx` `[BARU]`
 
 ```jsx
 import React, { useEffect, useState } from 'react';
@@ -1097,35 +1364,38 @@ export default function ReferenceDictionary({ vocabularies, filters }) {
 ```
 
 **Penjelasan Kode — `resources/js/Pages/Validator/ReferenceDictionary.jsx`**
-- **Fungsi & Tujuan:** Antarmuka halaman Kamus Referensi Validator untuk mencari kata Bahasa Pasan atau arti Indonesia, memfilter entri berdasarkan status validasi, dan mengambil keputusan persetujuan/revisi langsung dari kartu entri.
+- **Fungsi & Tujuan:** Antarmuka Kamus Referensi Validator untuk mencari kata, memfilter status entri, serta menyetujui atau meminta revisi entri berstatus `pending_review`.
 - **Penjelasan Kode:**
-  - Mendefinisikan konstanta `STATUS_CHIPS` (`all`, `pending_review`, `approved`, `changes_requested`, `draft`) dan state lokal `q` dari `filters.q`.
-  - **Pencarian *debounced* 300ms:** `useEffect` menjalankan `setTimeout(..., 300)` yang hanya memanggil `router.get('/validator/kamus', { q, status: filters.status }, { preserveState: true, replace: true })` ketika nilai `q` benar-benar berubah dari `filters.q`, serta membersihkan timer pada *cleanup* untuk menghindari request berlebihan saat mengetik dan mempertahankan chip status aktif.
-  - **Kontrol filter & aksi keputusan:** menekan chip status mengirimkan `{ q, status: chip.key }` sehingga kata kunci pencarian tidak hilang. Helper `decide(action, id)` mengirim `router.post('/validator/kamus/${id}/${action}', {}, { preserveScroll: true })` agar posisi gulir halaman tetap terjaga setelah menyetujui atau meminta revisi.
-  - **Kartu entri & aksesibilitas:** input pencarian memiliki `<label htmlFor="val_dict_search" className="sr-only">` dan tinggi `h-12` (48px), chip filter serta tombol aksi memakai `min-h-11` (≥ 44px), `<StatusBadge status={v.validation_status} />` menampilkan status secara visual + teks, dan tombol **Minta Revisi** serta **Setujui** hanya dirender saat `v.validation_status === 'pending_review'`.
+  - Pencarian `q` memakai *debounce* 300ms dengan `preserveState: true, replace: true` agar mengetik tidak memicu permintaan berlebihan dan mempertahankan filter `status`.
+  - Tombol **Minta Revisi** dan **Setujui** (`min-h-11`) hanya muncul pada entri berstatus `pending_review` dan mempertahankan posisi gulir (`preserveScroll: true`).
+- **Breakdown Query & Skema/Transaksi:** Komponen klien ini mengirim parameter query `GET /validator/kamus` atau aksi `POST /validator/kamus/{id}/{action}` yang ditangani oleh `ReferenceDictionaryController`.
 
 ### Checkpoint Verifikasi
 
-Pastikan service kamus dan controller Validator tidak memiliki kesalahan sintaks PHP:
+Periksa sintaks PHP kedua controller pada Task 9.3:
 
 ```bash
-php -l app/Services/DictionaryService.php
+php -l app/Http/Controllers/Validator/ReviewDetailController.php
 php -l app/Http/Controllers/Validator/ReferenceDictionaryController.php
 ```
 
+**Penjelasan Kode — Pemeriksaan Sintaks Task 9.3**
+- **Fungsi & Tujuan:** Memastikan tidak ada kesalahan sintaks pada `ReviewDetailController` dan `ReferenceDictionaryController`.
+- **Penjelasan Kode:**
+  - `php -l` melakukan pemeriksaan parser pada kedua controller.
+- **Breakdown Query & Skema/Transaksi:** Tidak ada eksekusi SQL maupun mutasi database.
+
 ---
 
-## Task 9.4: Membangun Mode Pratinjau Stateless (`/preview`)
+## Task 9.4: Mode Pratinjau Stateless (`/preview`)
 
 ### Tujuan dan Konsep
 
-Admin dan Validator membutuhkan cara untuk menguji pengalaman belajar yang sesungguhnya (alur zig-zag unit, tampilan materi, interaksi soal `MultipleChoice`, `WordOrder`, `MatchingPairs`, dan `FillBlank`, serta kalkulasi nilai dan simulasi rekomendasi remedial) sebelum atau sesudah konten diterbitkan. **Mode Pratinjau (`/preview`)** melayani kebutuhan ini dengan satu aturan domain mutlak: **seluruh sesi bersifat *stateless***.
-
-Artinya, `PreviewController` memanfaatkan `ScoringService` untuk menilai jawaban di memori PHP, lalu mengirim hasilnya lewat Inertia flash session `preview_result` tanpa pernah melakukan `INSERT` atau `UPDATE` ke `lesson_attempts`, `quiz_attempts`, `learner_lesson_progress`, `remedial_assignments`, maupun `xp_transactions`. Selain itu, Mode Pratinjau membebaskan Admin dan Validator dari kunci urutan unit/pelajaran serta menyediakan filter **Semua Status** vs **Hanya Terbit** di halaman jalur pratinjau (`PreviewPath.jsx`).
+**Mode Pratinjau (`/preview`)** memungkinkan Admin dan Validator menyimulasikan alur belajar Pelajar—jalur zig-zag unit, materi, keempat komponen soal (`MultipleChoice`, `WordOrder`, `MatchingPairs`, `FillBlank`), kalkulasi skor, hingga simulasi daftar rekomendasi remedial—dengan satu hukum mutlak: **100% *stateless***. `PreviewController` meminjam `ScoringService` di memori PHP dan mengembalikan hasil via flash session `preview_result` tanpa pernah melakukan `INSERT` atau `UPDATE` ke `lesson_attempts`, `quiz_attempts`, `learner_lesson_progress`, `remedial_assignments`, maupun `xp_transactions`.
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Http/Middleware/HandleInertiaRequests.php` `[UBAH]` (tambahkan kunci flash `'preview_result'` di bawah `'quiz_result'`)
+- `app/Http/Middleware/HandleInertiaRequests.php` `[UBAH]` *(tambahkan `'preview_result'` di array `'flash'`)*
 - `app/Http/Controllers/PreviewController.php` `[BARU]`
 - `resources/js/Pages/Preview/PreviewPath.jsx` `[BARU]`
 - `resources/js/Pages/Preview/PreviewLesson.jsx` `[BARU]`
@@ -1133,7 +1403,9 @@ Artinya, `PreviewController` memanfaatkan `ScoringService` untuk menilai jawaban
 
 ### Langkah dan Kode Lengkap
 
-1. Perbarui berkas `app/Http/Middleware/HandleInertiaRequests.php` dengan menambahkan kunci `'preview_result'` pada array `'flash'` di method `share()` tepat di bawah `'quiz_result'`:
+#### 1. `app/Http/Middleware/HandleInertiaRequests.php` `[UBAH]`
+
+Buka `app/Http/Middleware/HandleInertiaRequests.php`, lalu tambahkan kunci `'preview_result'` tepat di bawah `'quiz_result'` pada array `'flash'` di method `share()`:
 
 ```php
             'flash' => [
@@ -1150,13 +1422,13 @@ Artinya, `PreviewController` memanfaatkan `ScoringService` untuk menilai jawaban
 }
 ```
 
-**Penjelasan Kode — `app/Http/Middleware/HandleInertiaRequests.php` (penambahan flash `preview_result`)**
-- **Fungsi & Tujuan:** Membagikan payload hasil evaluasi simulasi dari `PreviewController::evaluateLesson()` dan `PreviewController::evaluateQuiz()` ke sisi frontend React lewat shared prop `flash.preview_result` tanpa penyimpanan basis data.
+**Penjelasan Kode — `app/Http/Middleware/HandleInertiaRequests.php` (penambahan `preview_result`)**
+- **Fungsi & Tujuan:** Membagikan payload hasil evaluasi simulasi dari `PreviewController` ke `PreviewLesson.jsx` dan `PreviewQuiz.jsx` lewat `flash.preview_result` tanpa penyimpanan database.
 - **Penjelasan Kode:**
-  - Closure `'preview_result' => fn () => $request->session()->get('preview_result')` dievaluasi secara *lazy* saat Inertia merender respons halaman setelah `back()->with('preview_result', [...])`.
-  - Karena hanya membaca flash session sekali pakai, halaman `PreviewLesson.jsx` dan `PreviewQuiz.jsx` langsung menampilkan skor, pembahasan, dan `simulated_remedials` secara reaktif lalu otomatis bersih ketika pengguna me-refresh atau mengulang simulasi.
+  - Closure `'preview_result' => fn () => $request->session()->get('preview_result')` dievaluasi *lazy* saat Inertia merender halaman setelah `back()->with('preview_result', [...])`.
+- **Breakdown Query & Skema/Transaksi:** Tidak ada query atau tabel baru; data hasil simulasi hanya hidup sekali pakai di session PHP.
 
-2. Buat berkas `app/Http/Controllers/PreviewController.php` dengan isi lengkap berikut:
+#### 2. `app/Http/Controllers/PreviewController.php` `[BARU]`
 
 ```php
 <?php
@@ -1419,21 +1691,16 @@ class PreviewController extends Controller
 ```
 
 **Penjelasan Kode — `app/Http/Controllers/PreviewController.php`**
-- **Fungsi & Tujuan:** Menggerakkan seluruh endpoint **Mode Pratinjau (`/preview`)** untuk Admin dan Validator—mulai dari jalur belajar, tampilan pelajaran, simulasi penilaian pelajaran, tampilan kuis bagian, hingga simulasi penilaian kuis dan rekomendasi remedial—secara **100% *stateless***.
+- **Fungsi & Tujuan:** Menggerakkan seluruh endpoint Mode Pratinjau (`/preview`) untuk Admin dan Validator secara 100% *stateless*—mulai dari jalur belajar, simulasi pelajaran, hingga simulasi kuis bagian beserta rekomendasi remedial.
 - **Penjelasan Kode:**
-  - `__construct(private ScoringService $scoringService)`: menyuntikkan `ScoringService` agar algoritma penilaian 4 jenis soal (`multiple_choice`, `word_order`, `matching`, `fill_blank`) dan kalkulasi persentase identik dengan pengalaman Pelajar.
-  - `path(Request $request): Response`: membaca query `?filter` (`'all'` atau `'published'`), memetakan seluruh `Unit` beserta daftar `lessons` dan `quiz` (menyembunyikan `quiz` non-`published` saat `$onlyPublished` aktif), lalu merender `Preview/PreviewPath`.
-  - `showLesson(Lesson $lesson): Response`: memuat unit, aktivitas terurut, materi (kosakata & contoh kalimat), serta daftar soal **tanpa** kunci jawaban, lalu merender `Preview/PreviewLesson`.
-  - `evaluateLesson(Request $request, Lesson $lesson): RedirectResponse`: memvalidasi `responses` sebagai array, memanggil `$this->scoringService->gradeQuestion()` pada tiap soal pelajaran di memori PHP, mengakumulasi `$earnedPoints` dan `$maxPoints`, menghitung `$score` (nilai `100.0` bila pelajaran belum punya soal, atau `calculatePercentage()`), menentukan `passed` dengan ambang `>= 75.0`, dan mengembalikan hasil via flash session `back()->with('preview_result', [...])`.
-  - `showQuiz(Unit $unit): Response`: mengambil kuis milik `$unit` beserta soal terurut dan relasi `primaryLesson` **tanpa** kunci jawaban, lalu merender `Preview/PreviewQuiz`.
-  - `evaluateQuiz(Request $request, Unit $unit): RedirectResponse`: menilai seluruh soal kuis melalui `ScoringService::gradeQuestion()` di memori PHP, mengelompokkan jumlah kesalahan per `primary_lesson_id` ke dalam array `$errorsByLesson`, menghitung `$score` dan kelulusan terhadap `(float) $quiz->passing_score`. Bila belum lulus (`! $passed`), menyimulasikan rekomendasi remedial dengan mengurutkan `$errorsByLesson` menurut `error_count DESC` lalu `order_number ASC` dan mengambil maksimal 3 pelajaran (`->take(3)`), lalu mengirimkannya lewat `back()->with('preview_result', [..., 'simulated_remedials' => $simulatedRemedials])`.
-- **Breakdown Query & Transaksi:**
-  - **Murni *read-only* dan *stateless* (nol `INSERT`/`UPDATE`, nol transaksi DB):** tidak ada satu pun model penulisan progres (`LessonAttempt`, `QuizAttempt`, `LearnerLessonProgress`, `RemedialAssignment`, `XpTransaction`) yang diimpor maupun dipanggil. Seluruh hasil simulasi hanya hidup sementara di flash session `preview_result`.
-  - **Query `path()`:** `Unit::with(['lessons' => fn ($q) => ..., 'quiz'])->orderBy('order_number')->get()` dengan filter opsional `where('status', ContentStatus::Published)` pada relasi `lessons` saat `$onlyPublished` bernilai `true`.
-  - **Query `showLesson()` vs `evaluateLesson()`:** `showLesson()` hanya melakukan `$lesson->load(['unit:id,title,order_number', 'activities' => ..., 'activities.material.vocabularies', 'activities.material.examples', 'activities.questions' => ...])` **tanpa** memuat `answerKey` sehingga kunci jawaban tidak pernah bocor ke props Inertia. Relasi `activities.questions.answerKey` baru di-*load* di sisi server di dalam `evaluateLesson()` saat tombol hitung simulasi ditekan.
-  - **Query `showQuiz()` vs `evaluateQuiz()`:** pola pengamanan yang sama diterapkan—`showQuiz()` memuat `questions` dan `questions.primaryLesson:id,title,order_number` tanpa `answerKey`, sedangkan `evaluateQuiz()` memuat `['questions.answerKey', 'questions.primaryLesson:id,title,order_number']` khusus untuk evaluasi di server.
+  - `path()`: Memetakan seluruh unit, pelajaran, dan kuis beserta filter opsional `?filter=published` untuk menyembunyikan konten yang belum terbit saat ingin melihat tampilan Pelajar.
+  - `showLesson()` & `showQuiz()`: Memuat aktivitas/soal tanpa kunci jawaban agar simulasi terasa nyata saat diisi.
+  - `evaluateLesson()` & `evaluateQuiz()`: Meminjam `ScoringService` untuk menilai seluruh jawaban di memori PHP, lalu pada `evaluateQuiz()` menyusun `simulated_remedials` maksimal 3 pelajaran urut `error_count DESC` lalu `order_number ASC` jika skor belum mencapai `passing_score`.
+- **Breakdown Query & Skema/Transaksi:**
+  - **Nol `INSERT`/`UPDATE` dan nol transaksi DB:** Tidak ada model penulisan progres (`LessonAttempt`, `QuizAttempt`, `LearnerLessonProgress`, `RemedialAssignment`, `XpTransaction`) yang dipanggil.
+  - **Isolasi `answerKey`:** `showLesson()` dan `showQuiz()` tidak memuat relasi `answerKey`; kunci jawaban baru dimuat di server pada `evaluateLesson()` dan `evaluateQuiz()`.
 
-3. Buat berkas `resources/js/Pages/Preview/PreviewPath.jsx` dengan isi lengkap berikut:
+#### 3. `resources/js/Pages/Preview/PreviewPath.jsx` `[BARU]`
 
 ```jsx
 import React from 'react';
@@ -1647,13 +1914,13 @@ export default function PreviewPath({ units, filter }) {
 ```
 
 **Penjelasan Kode — `resources/js/Pages/Preview/PreviewPath.jsx`**
-- **Fungsi & Tujuan:** Menampilkan replika jalur belajar zig-zag Pelajar di `/preview` lengkap dengan banner pratinjau, filter status konten, dan ringkasan kurikulum agar Admin/Validator dapat mengakses pelajaran atau kuis status apa pun tanpa terkunci urutan.
+- **Fungsi & Tujuan:** Menampilkan replika jalur belajar zig-zag Pelajar di `/preview` beserta banner Mode Pratinjau, filter status, dan ringkasan kurikulum di `rightRail`.
 - **Penjelasan Kode:**
-  - Sub-komponen `PreviewLessonNode({ unitOrder, lesson, index })`: menerapkan pola posisi `ZIGZAG_OFFSETS` yang sama dengan jalur Pelajar. Pelajaran berstatus `published` dirender dengan lingkaran `tactile-accent` (84×84px) berikon `Play` dan label `SIMULASI`, sementara status lain memakai lingkaran bergaris putus-putus (72×72px) dengan ikon `Check` (untuk `approved`) atau `Clock` (untuk `draft`/`pending_review`/`changes_requested`), dilengkapi `<StatusBadge status={lesson.status} />` dan nomor versi `v{lesson.content_version}`.
-  - Komponen utama `PreviewPath({ units, filter })`: menghitung `totalLessons` dan `publishedLessons` di sisi klien untuk `rightRail` (berisi kartu info **Tentang Mode Pratinjau** dan **Ringkasan Kurikulum**).
-  - Menyiapkan `previewControls` berupa tombol toggle **Semua Status** (`?filter=all`) dan **Hanya Terbit** (`?filter=published`) dengan `min-h-11`, lalu meneruskannya bersama `isPreview` dan `rightRail` ke `AppLayout`. Untuk setiap unit, merender header bagian (`tactile-brand`), daftar `PreviewLessonNode`, dan simpul piala `Trophy` menuju `/preview/quizzes/${unit.id}` bila `unit.quiz` tersedia.
+  - `PreviewLessonNode` memakai posisi `ZIGZAG_OFFSETS` yang sama dengan jalur Pelajar: simpul `published` berikon `Play` besar (`84×84px`), sedangkan status lain memakai lingkaran putus-putus (`72×72px`) dengan ikon `Check` (`approved`) atau `Clock`.
+  - Meneruskan `isPreview`, `previewControls` (**Semua Status** vs **Hanya Terbit**), dan `rightRail` ke `AppLayout`.
+- **Breakdown Query & Skema/Transaksi:** Tidak ada query atau penulisan DB dari klien; tombol filter hanya memicu navigasi `GET /preview?filter=...`.
 
-4. Buat berkas `resources/js/Pages/Preview/PreviewLesson.jsx` dengan isi lengkap berikut:
+#### 4. `resources/js/Pages/Preview/PreviewLesson.jsx` `[BARU]`
 
 ```jsx
 import React, { useState } from 'react';
@@ -1855,14 +2122,13 @@ export default function PreviewLesson({ lesson, activities }) {
 ```
 
 **Penjelasan Kode — `resources/js/Pages/Preview/PreviewLesson.jsx`**
-- **Fungsi & Tujuan:** Menyimulasikan pengalaman belajar satu pelajaran secara bertahap per aktivitas (materi lalu latihan soal) di dalam `FocusLayout` Mode Pratinjau, lalu menampilkan skor simulasi dan pembahasan per soal.
+- **Fungsi & Tujuan:** Menyimulasikan pemutaran satu pelajaran bertahap per aktivitas di dalam `FocusLayout` Mode Pratinjau, lengkap dengan penilaian dan pembahasan tiap soal.
 - **Penjelasan Kode:**
-  - Membaca hasil evaluasi dari `usePage().props.flash?.preview_result` dan mengelola state lokal `stepIndex` (indeks aktivitas aktif) serta `responses` (peta `question_id -> payload jawaban`).
-  - `renderQuestion(q)`: mendispatch jenis soal ke komponen `WordOrder`, `MatchingPairs`, `FillBlank`, atau `MultipleChoice` secara seragam dengan halaman Pelajar.
-  - `handleEvaluate()`: mengirimkan `{ responses }` via `router.post('/preview/lessons/${lesson.id}/evaluate', { responses }, { preserveScroll: true })`.
-  - Membungkus tampilan dalam `FocusLayout` dengan `isPreview`, `closeHref="/preview"`, dan `progressTone="accent"`. Menangani tiga kondisi tampilan: `totalSteps === 0` (`<EmptyState />`), `previewResult` tersedia (kartu skor `/100`, `<StatusBadge />` dengan label *"Simulasi Lulus (Tidak Disimpan)"* atau *"Simulasi Belum Lulus (Min. 75)"*, rincian poin & pembahasan tiap soal, serta tombol **Ulangi Simulasi** dan **Kembali ke Pratinjau**), atau tampilan aktivitas berjalan (materi lengkap dengan kosakata + contoh kalimat, atau daftar soal latihan beserta navigasi **Sebelumnya**, **Lanjut ke Aktivitas Berikutnya**, dan **Hitung Simulasi Nilai**).
+  - Menyimpan jawaban sementara di state React `responses` dan mengirimnya ke `POST /preview/lessons/{id}/evaluate` saat tombol **Hitung Simulasi Nilai** ditekan.
+  - Merender hasil dari `flash?.preview_result` dengan label eksplisit `(Tidak Disimpan)` agar pengguna yakin simulasi tidak memengaruhi database.
+- **Breakdown Query & Skema/Transaksi:** Seluruh state aktivitas dan jawaban bertahan hanya di memori komponen React hingga dikirim ke endpoint *stateless* `PreviewController::evaluateLesson()`.
 
-5. Buat berkas `resources/js/Pages/Preview/PreviewQuiz.jsx` dengan isi lengkap berikut:
+#### 5. `resources/js/Pages/Preview/PreviewQuiz.jsx` `[BARU]`
 
 ```jsx
 import React, { useState } from 'react';
@@ -2037,41 +2303,46 @@ export default function PreviewQuiz({ unit, quiz, questions }) {
 ```
 
 **Penjelasan Kode — `resources/js/Pages/Preview/PreviewQuiz.jsx`**
-- **Fungsi & Tujuan:** Menyimulasikan pengerjaan Kuis Bagian (15–20 soal) lengkap dengan papan navigasi nomor soal, penghitungan skor di server, pembahasan jawaban, serta pratinjau daftar rekomendasi remedial (maksimal 3 pelajaran) saat skor belum lulus.
+- **Fungsi & Tujuan:** Menyimulasikan pengerjaan Kuis Bagian (15–20 soal) lengkap dengan navigasi nomor soal, skor akhir, pembahasan, dan pratinjau urutan rekomendasi remedial saat nilai belum lulus.
 - **Penjelasan Kode:**
-  - Membaca `flash?.preview_result`, mengelola state `responses`, dan menghitung `answeredCount` (`questions.filter((q) => Boolean(responses[q.id])).length`) untuk mengisi bilah progres `FocusLayout` (`progressTone="accent"`).
-  - `renderQuestion(q)`: merender keempat komponen jenis soal (`WordOrder`, `MatchingPairs`, `FillBlank`, `MultipleChoice`) terikat pada `responses[q.id]`.
-  - **Tampilan pengerjaan kuis:** menampilkan header evaluasi unit (judul, jumlah soal, `passing_score`) beserta grid tombol jangkar (`#preview-quiz-q-{idx + 1}`) yang berubah hijau (`bg-success`) saat soal sudah dijawab. Setiap kartu soal menampilkan informasi `Sumber: {q.primary_lesson_title}` dan bobot poin, diakhiri tombol **Hitung Simulasi Kuis** yang memicu `router.post('/preview/quizzes/${unit.id}/evaluate', { responses }, { preserveScroll: true })`.
-  - **Tampilan hasil simulasi (`previewResult`):** menampilkan `<StatusBadge />` lulus/belum lulus dan skor `/100`. Jika `previewResult.simulated_remedials?.length > 0`, merender panel khusus berwarna `bg-accent-tint` berisi urutan prioritas remedial (`Prioritas #{idx + 1} | {r.error_count} kesalahan` dan `r.lesson_title`), diikuti daftar pembahasan tiap soal dan tombol **Ulangi Simulasi** (`router.visit('/preview/quizzes/${unit.id}')`) serta **Kembali ke Pratinjau**.
+  - Menghitung `answeredCount` untuk bilah progres `FocusLayout`, menandai nomor soal yang sudah diisi dengan warna hijau, serta merender keempat jenis soal.
+  - Saat `previewResult.simulated_remedials` tidak kosong, menampilkan daftar maksimal 3 pelajaran prioritas (`Prioritas #{idx + 1} | {r.error_count} kesalahan`).
+- **Breakdown Query & Skema/Transaksi:** Tidak ada query SQL dari klien; evaluasi dikirim ke `POST /preview/quizzes/{unit}/evaluate` yang bekerja 100% *stateless* di server.
 
 ### Checkpoint Verifikasi
 
-Pastikan `HandleInertiaRequests.php` dan `PreviewController.php` lolos pemeriksaan sintaks PHP serta ketiga halaman React di `resources/js/Pages/Preview/` sudah tersimpan:
+Pastikan `HandleInertiaRequests.php` dan `PreviewController.php` bebas kesalahan sintaks PHP:
 
 ```bash
 php -l app/Http/Middleware/HandleInertiaRequests.php
 php -l app/Http/Controllers/PreviewController.php
 ```
 
+**Penjelasan Kode — Pemeriksaan Sintaks Task 9.4**
+- **Fungsi & Tujuan:** Memastikan middleware Inertia dan controller pratinjau dapat di-parse tanpa galat sebelum didaftarkan di `routes/web.php`.
+- **Penjelasan Kode:**
+  - Memeriksa sintaks PHP pada dua berkas backend Mode Pratinjau.
+- **Breakdown Query & Skema/Transaksi:** Tidak mengeksekusi query atau mengubah tabel database.
+
 ---
 
-## Task 9.5: Memperbarui Rute `/validator/*` serta `/preview/*` dan Menjalankan `ContentValidationAndPreviewTest`
+## Task 9.5: Rute `/validator/*` & `/preview/*` serta Feature Tests
 
 ### Tujuan dan Konsep
 
-Pada Modul 03, rute `/validator/*` dan `/preview/*` masih berupa placeholder sementara sebelum controller masing-masing selesai dibangun, termasuk rute kamus referensi Validator (`/validator/kamus/*`) dari Task 9.3. Sekarang seluruh controller Validator (`ReviewQueueController`, `ReviewDetailController`, `ReviewHistoryController`) dan `PreviewController` sudah tersedia, sehingga blok rute `validator.*` dan `preview.*` di `routes/web.php` perlu dihubungkan ke controller aslinya sambil mempertahankan rute `validator.dictionary*`.
-
-Setelah rute terhubung, kita menulis dan menjalankan `tests/Feature/ContentValidationAndPreviewTest.php` untuk memverifikasi siklus hidup penuh (`draft` -> `pending_review` -> `changes_requested` -> `approved` -> `published`), penguncian edit saat `pending_review`, larangan terbit langsung oleh Validator maupun sebelum disetujui, serta sifat *stateless* Mode Pratinjau.
+Pada Modul 01, rute `validator.*` dan `preview.*` masih berupa placeholder sementara sebelum controller masing-masing selesai dibangun. Setelah seluruh controller Validator (`ReviewQueueController`, `ReviewDetailController`, `ReviewHistoryController`, `ReferenceDictionaryController`) dan `PreviewController` siap, kita mengganti kedua blok placeholder di `routes/web.php` ke implementasi produksi lalu memverifikasinya dengan dua suite Pest: `ContentValidationAndPreviewTest` dan `DictionaryManagementTest`.
 
 ### Berkas yang Dibuat atau Diubah
 
-- `routes/web.php` `[UBAH]` (tambahkan import `use` controller Validator & Preview serta ganti grup rute placeholder `validator.*` dan `preview.*`)
+- `routes/web.php` `[UBAH]` *(tambahkan import `use` controller Validator & Preview serta ganti grup placeholder `validator.*` dan `preview.*`)*
 - `tests/Feature/ContentValidationAndPreviewTest.php` `[BARU]`
 - `tests/Feature/DictionaryManagementTest.php` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
-1. Perbarui blok import `use` di bagian atas `routes/web.php` dengan menambahkan import controller Mode Pratinjau dan Panel Validator:
+#### 1. `routes/web.php` `[UBAH]`
+
+**a. Tambahkan pernyataan `use` untuk controller Mode Pratinjau dan Panel Validator:**
 
 ```php
 use App\Http\Controllers\Learner\ProfileController;
@@ -2087,18 +2358,18 @@ use Illuminate\Support\Facades\Route;
 ```
 
 **Penjelasan Kode — `routes/web.php` (import controller Validator & Preview)**
-- **Fungsi & Tujuan:** Mengimpor seluruh controller produksi untuk Mode Pratinjau dan Panel Validator ke berkas definisi rute utama.
+- **Fungsi & Tujuan:** Mengimpor seluruh kelas controller Panel Validator dan Mode Pratinjau ke berkas rute utama.
 - **Penjelasan Kode:**
-  - Memastikan `PreviewController`, `ReferenceDictionaryController`, `ReviewDetailController`, `ReviewHistoryController`, dan `ReviewQueueController` tersedia untuk grup rute `validator.*` dan `preview.*`.
-  - Tetap berdampingan dengan alias namespace peran (`AdminDictionaryController`, `AdminQuizController`, `LearnerQuizController`) sehingga tidak terjadi benturan nama class antar panel Admin, Validator, dan Learner.
+  - Mengimpor `PreviewController`, `ReferenceDictionaryController`, `ReviewDetailController`, `ReviewHistoryController`, dan `ReviewQueueController` berdampingan dengan alias controller Admin dan Learner tanpa konflik nama kelas.
+- **Breakdown Query & Skema/Transaksi:** Hanya deklarasi namespace PHP tanpa query database.
 
-2. Ganti blok grup rute placeholder `validator.*` dari Modul 03 di `routes/web.php` dengan grup rute produksi lengkap (termasuk rute kamus referensi Validator dari Task 9.3):
+**b. Ganti grup rute placeholder `validator.*` dengan definisi rute Validator lengkap:**
 
 ```php
     Route::get('/profil', [ProfileController::class, 'index'])->name('profile');
 });
 
-// + TAMBAHKAN (ganti grup placeholder validator.* dari Modul 03)
+// + TAMBAHKAN (ganti grup placeholder validator.* dari Modul 01)
 Route::middleware(['auth', 'role:validator'])->prefix('validator')->name('validator.')->group(function () {
     Route::get('/', [ReviewQueueController::class, 'index'])->name('queue');
     Route::get('/reviews/{type}/{id}', [ReviewDetailController::class, 'show'])->name('reviews.show');
@@ -2114,18 +2385,19 @@ Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->grou
 ```
 
 **Penjelasan Kode — `routes/web.php` (grup rute `validator.*`)**
-- **Fungsi & Tujuan:** Menghubungkan seluruh endpoint Panel Validator (`/validator/*`) ke controller produksi dengan penjagaan middleware RBAC di level rute.
+- **Fungsi & Tujuan:** Menghubungkan seluruh 8 endpoint Panel Validator (`/validator/*`) ke controller produksi dengan penjagaan RBAC server.
 - **Penjelasan Kode:**
-  - Dibungkus middleware `['auth', 'role:validator']`, prefix `validator`, dan name prefix `validator.`.
-  - Mendaftarkan 8 rute: `GET /` (`queue`), `GET /reviews/{type}/{id}` (`reviews.show`), `POST /reviews/{review}/approve` (`reviews.approve`), `POST /reviews/{review}/request-changes` (`reviews.request-changes`), `GET /riwayat` (`history`), `GET /kamus` (`dictionary`), `POST /kamus/{vocabulary}/approve` (`dictionary.approve`), dan `POST /kamus/{vocabulary}/request-changes` (`dictionary.request-changes`). Admin maupun Pelajar yang mengakses grup ini otomatis ditolak HTTP `403`.
+  - Dilindungi middleware `['auth', 'role:validator']`, prefix `/validator`, dan nama rute `validator.`.
+  - Mencakup antrean (`queue`), detail tinjauan (`reviews.show`), keputusan (`reviews.approve`, `reviews.request-changes`), riwayat (`history`), dan kamus referensi (`dictionary`, `dictionary.approve`, `dictionary.request-changes`).
+- **Breakdown Query & Skema/Transaksi:** Middleware `EnsureUserHasRole` (`role:validator`) membaca `profiles.role` dan `profiles.is_active` sebelum request menyentuh controller; akses oleh `admin` maupun `learner` otomatis mengembalikan HTTP `403`.
 
-3. Ganti blok grup rute placeholder `preview.*` dari Modul 03 di `routes/web.php` dengan grup rute produksi lengkap:
+**c. Ganti grup rute placeholder `preview.*` dengan definisi rute Mode Pratinjau lengkap:**
 
 ```php
     Route::post('/kamus/{vocabulary}/cancel-review', [AdminDictionaryController::class, 'cancelReview'])->name('dictionary.cancel-review');
 });
 
-// + TAMBAHKAN (ganti grup placeholder preview.* dari Modul 03)
+// + TAMBAHKAN (ganti grup placeholder preview.* dari Modul 01)
 Route::middleware(['auth', 'role:admin,validator'])->prefix('preview')->name('preview.')->group(function () {
     Route::get('/', [PreviewController::class, 'path'])->name('path');
     Route::get('/lessons/{lesson}', [PreviewController::class, 'showLesson'])->name('lessons.show');
@@ -2136,12 +2408,12 @@ Route::middleware(['auth', 'role:admin,validator'])->prefix('preview')->name('pr
 ```
 
 **Penjelasan Kode — `routes/web.php` (grup rute `preview.*`)**
-- **Fungsi & Tujuan:** Menghubungkan seluruh endpoint Mode Pratinjau (`/preview/*`) ke `PreviewController` dengan batas akses khusus peran `admin` dan `validator`.
+- **Fungsi & Tujuan:** Menghubungkan 5 endpoint Mode Pratinjau (`/preview/*`) ke `PreviewController` khusus bagi `admin` dan `validator`.
 - **Penjelasan Kode:**
-  - Dibungkus middleware `['auth', 'role:admin,validator']`, prefix `preview`, dan name prefix `preview.`.
-  - Mendaftarkan 5 rute: `GET /` (`path`), `GET /lessons/{lesson}` (`lessons.show`), `POST /lessons/{lesson}/evaluate` (`lessons.evaluate`), `GET /quizzes/{unit}` (`quizzes.show`), dan `POST /quizzes/{unit}/evaluate` (`quizzes.evaluate`). Baik Admin maupun Validator diizinkan mengakses, sementara Pelajar tetap ditolak HTTP `403`.
+  - Middleware `['auth', 'role:admin,validator']` membuka akses simulasi untuk kedua peran pengelola konten sambil memblokir `learner` dengan HTTP `403`.
+- **Breakdown Query & Skema/Transaksi:** Seluruh endpoint di grup ini bersifat *stateless*; tidak ada query `INSERT` maupun `UPDATE` ke tabel progres Pelajar.
 
-4. Buat berkas `tests/Feature/ContentValidationAndPreviewTest.php` dengan isi lengkap berikut:
+#### 2. `tests/Feature/ContentValidationAndPreviewTest.php` `[BARU]`
 
 ```php
 <?php
@@ -2254,24 +2526,15 @@ test('preview mode is stateless and writes no learner progress, attempts, remedi
 ```
 
 **Penjelasan Kode — `tests/Feature/ContentValidationAndPreviewTest.php`**
-- **Fungsi & Tujuan:** Memverifikasi secara otomatis seluruh siklus hidup validasi konten (dari draf hingga terbit beserta batas wewenang lintas peran) serta menjamin bahwa Mode Pratinjau benar-benar *stateless* tanpa menuliskan satu pun baris data progres Pelajar.
+- **Fungsi & Tujuan:** Menguji siklus status penuh validasi konten (`draft` -> `pending_review` -> `changes_requested` -> `approved` -> `published`), penguncian edit, pemisahan wewenang Admin vs Validator, serta sifat *stateless* Mode Pratinjau.
 - **Penjelasan Kode:**
-  - **Test 1 (`content follows draft -> pending_review -> changes_requested -> approved -> published lifecycle`):**
-    1. Menjalankan seeder `InitialAdminSeeder` dan `InitialCurriculumSeeder`, lalu mengambil akun `admin`, `validator`, serta `Lesson::firstOrFail()`.
-    2. Admin mengajukan review via `POST /admin/lessons/{id}/submit-review` → memverifikasi status berubah ke `ContentStatus::PendingReview`.
-    3. Menguji penguncian edit: Admin mengirim `PUT /admin/lessons/{id}` → wajib ditolak (`assertSessionHasErrors('status')`).
-    4. Menguji larangan terbit dini & lintas peran: Admin mengirim `POST /admin/lessons/{id}/publish` saat belum `approved` → ditolak (`assertSessionHasErrors('status')`); Validator mencoba `POST /admin/lessons/{id}/publish` → ditolak `403` (`assertForbidden()`).
-    5. Validator mengirim revisi (`POST /validator/reviews/{review->id}/request-changes`) dengan `review_note` → status kembali ke `ContentStatus::ChangesRequested`.
-    6. Admin mengajukan ulang (`submit-review`), mengambil baris `ContentReview` baru yang berstatus `'pending'`, Validator menyetujui (`approve` → `ContentStatus::Approved`), dan akhirnya Admin menerbitkan (`publish` → `ContentStatus::Published`).
-  - **Test 2 (`preview mode is stateless and writes no learner progress, attempts, remedials, or xp`):**
-    1. Menyiapkan satu aktivitas `Exercise`, satu soal `MultipleChoice`, dan satu `answerKey` (`correct_option => 'A'`) pada pelajaran pertama.
-    2. Masuk sebagai `validator`, membuka `GET /preview` dan `GET /preview/lessons/{id}` (`assertOk()`), lalu mengirimkan payload jawaban ke `POST /preview/lessons/{id}/evaluate` dan `POST /preview/quizzes/{unit->id}/evaluate` sambil memastikan keduanya mengembalikan flash `preview_result` (`assertSessionHas('preview_result')`).
-    3. Menegaskan seluruh tabel progres (`LessonAttempt`, `QuizAttempt`, `LearnerLessonProgress`, `RemedialAssignment`, `XpTransaction`) tetap memiliki `count() === 0`.
-- **Breakdown Query & Transaksi:**
-  - Setiap test case memakai `InitialAdminSeeder` + `InitialCurriculumSeeder` serta query lookup (`User::where('username', ...)->firstOrFail()`, `Lesson::firstOrFail()`, `ContentReview::where('lesson_id', ...)->where('status', 'pending')->firstOrFail()`) untuk membaca status terbaru dari database lewat `$lesson->fresh()->status`.
-  - Pada Test 2, 5 query agregasi `::count()` ke tabel `lesson_attempts`, `quiz_attempts`, `learner_lesson_progress`, `remedial_assignments`, dan `xp_transactions` menjadi bukti langsung bahwa eksekusi `PreviewController` tidak menimbulkan `INSERT` atau `UPDATE` apa pun.
+  - Tes 1 memastikan konten `pending_review` terkunci dari edit (`assertSessionHasErrors('status')`), konten non-`approved` tidak dapat diterbitkan Admin, Validator ditolak `403` bila mencoba `publish`, revisi mengembalikan status ke `ChangesRequested`, serta pengajuan ulang hingga `Published`.
+  - Tes 2 mengirim simulasi jawaban pelajaran dan kuis lewat `/preview` sebagai `validator`, memeriksa flash `preview_result`, lalu memverifikasi nol baris di tabel progres Pelajar.
+- **Breakdown Query & Skema/Transaksi:**
+  - Memverifikasi transisi database melalui `$lesson->fresh()->status` dan pencarian baris `ContentReview` berstatus `'pending'`.
+  - Lima asersi `::count() === 0` (`LessonAttempt`, `QuizAttempt`, `LearnerLessonProgress`, `RemedialAssignment`, `XpTransaction`) membuktikan tidak ada transaksi tulis ke tabel belajar Pelajar selama evaluasi `/preview`.
 
-5. Buat berkas pengujian `tests/Feature/DictionaryManagementTest.php` dengan isi lengkap berikut:
+#### 3. `tests/Feature/DictionaryManagementTest.php` `[BARU]`
 
 ```php
 <?php
@@ -2373,27 +2636,16 @@ test('lesson material vocabulary stays out of the dictionary and is removed with
 ```
 
 **Penjelasan Kode — `tests/Feature/DictionaryManagementTest.php`**
-- **Fungsi & Tujuan:** Menguji alur penuh pengelolaan kamus mandiri lintas tiga peran (Admin → Validator → Pelajar), pencegahan duplikat, penguncian saat `pending_review`, reset ke draf saat diedit, serta isolasi kosakata materi pelajaran dari kamus mandiri.
+- **Fungsi & Tujuan:** Memverifikasi alur end-to-end kamus mandiri lintas 3 peran (Admin -> Validator -> Pelajar), pencegahan duplikat, penguncian saat `pending_review`, reset ke `draft` saat entri disetujui disunting ulang, dan isolasi kosakata materi pelajaran.
 - **Penjelasan Kode:**
-  - **Test 1 (`admin inputs dictionary entry, validator approves it, and learner sees it alphabetically`):**
-    1. Membuat akun Pelajar baru (`User` + `Profile` ber-role `UserRole::Learner`) di samping akun `admin` dan `validator` hasil seeder.
-    2. Admin menambahkan dua entri kamus (`Tabea` dan `Aya`), lalu mencoba memasukkan duplikat pasangan kata + arti (`Tabea` / `Salam hormat`) → ditolak validasi (`assertSessionHasErrors('indonesian_meaning')`).
-    3. Memastikan entri awal berstatus `ContentStatus::Draft` dan belum muncul di `/learner/kamus` (`has('vocabularies', 0)`).
-    4. Admin mengajukan tinjauan (`submit-review` → `PendingReview`) dan mencoba mengedit entri yang sedang ditinjau → ditolak (`assertSessionHasErrors('status')`).
-    5. Validator mengembalikan untuk revisi (`request-changes` → `ChangesRequested`), Admin mengajukan ulang, lalu Validator menyetujui `Tabea` dan `Aya` (`Approved`).
-    6. Pelajar membuka `/learner/kamus` → `assertInertia` memverifikasi komponen `Learner/Dictionary`, jumlah `2`, urutan alfabetis (`Aya` lalu `Tabea`), daftar huruf `['A', 'T']`, serta filter `?letter=T` hanya mengembalikan `Tabea`.
-    7. Admin mengedit entri `Tabea` yang sudah `Approved` → status otomatis kembali ke `ContentStatus::Draft` dan jumlah entri yang terlihat Pelajar berkurang kembali menjadi `1`.
-  - **Test 2 (`lesson material vocabulary stays out of the dictionary and is removed with its lesson`):**
-    1. Admin menambahkan aktivitas `material` pada pelajaran pertama lalu menyimpan isi materi beserta 1 kosakata (`Tabea`).
-    2. Memverifikasi `Vocabulary::count()` bernilai `1`, tetapi `Vocabulary::dictionary()->count()` bernilai `0` dan halaman `/admin/kamus` menampilkan `0` entri—membuktikan kosakata materi terisolasi dari kamus mandiri.
-    3. Admin menghapus pelajaran (`DELETE /admin/lessons/{id}`) → memverifikasi `Vocabulary::count()` kembali menjadi `0` (ikut terhapus bersama pelajarannya).
-- **Breakdown Query & Transaksi:**
-  - Memverifikasi perbedaan query scope `Vocabulary::count()` (seluruh baris di tabel `vocabularies`) terhadap `Vocabulary::dictionary()->count()` (hanya baris dengan `first_lesson_id IS NULL`), serta memanfaatkan `->fresh()->validation_status` untuk memastikan perubahan status benar-benar tersimpan di database setelah setiap transisi.
-  - Pada Test 2, penghapusan `DELETE /admin/lessons/{id}` memverifikasi integritas relasi *cascade* database sehingga kosakata milik materi pelajaran tidak menjadi data yatim (*orphan*).
+  - Tes 1 menguji penambahan entri (`Tabea`, `Aya`), penolakan duplikat, pengajuan ke Validator, penolakan revisi dan persetujuan oleh Validator, tampilan alfabetis + filter huruf di `/learner/kamus`, serta penyembunyian kembali saat entri disunting.
+  - Tes 2 memastikan kosakata yang tersimpan di aktivitas materi tidak muncul di `Vocabulary::dictionary()` dan ikut terhapus saat pelajaran dihapus.
+- **Breakdown Query & Skema/Transaksi:**
+  - Menguji scope `Vocabulary::dictionary()` (`first_lesson_id IS NULL`) dibandingkan `Vocabulary::count()`, memverifikasi integritas *cascade delete* saat `DELETE /admin/lessons/{id}` dieksekusi, serta memastikan mutasi status tersimpan akurat via `->fresh()->validation_status`.
 
 ### Checkpoint Verifikasi
 
-Jalankan tes fitur validasi konten, mode pratinjau, dan kamus lintas peran beserta build produksi frontend:
+Jalankan kedua tes fitur dan build aset frontend produksi:
 
 ```bash
 php artisan test --filter=ContentValidationAndPreviewTest
@@ -2401,8 +2653,22 @@ php artisan test --filter=DictionaryManagementTest
 npm run build
 ```
 
-Pastikan seluruh test case pada `ContentValidationAndPreviewTest` dan `DictionaryManagementTest` lulus tanpa error serta `npm run build` selesai membangun aset Vite tanpa kegagalan.
+**Penjelasan Kode — Eksekusi Tes Validasi, Kamus, dan Build Produksi**
+- **Fungsi & Tujuan:** Memastikan seluruh alur validasi konten, kamus lintas peran, sifat *stateless* Mode Pratinjau, serta kompilasi React + Tailwind CSS v4 berjalan bersih tanpa galat.
+- **Penjelasan Kode:**
+  - `--filter=ContentValidationAndPreviewTest` dan `--filter=DictionaryManagementTest` menjalankan dua suite fitur baru di atas database SQLite `:memory:`.
+  - `npm run build` mengompilasi `AppLayout.jsx`, 3 halaman `Validator/*`, dan 3 halaman `Preview/*` ke `public/build/`.
+- **Breakdown Query & Skema/Transaksi:** Tes Pest berjalan di database `:memory:` terisolasi dan memastikan nol penulisan ke tabel belajar saat Mode Pratinjau dijalankan.
+
+Setelah seluruh perintah di atas lulus, lakukan verifikasi manual di browser (`php artisan serve`):
+
+1. **Panel Validator (`/validator` & `/validator/kamus`):**
+   - Masuk sebagai `validator` (`password123`), buka `/validator`, lalu klik **Periksa Paket** pada pelajaran atau kuis yang diajukan Admin.
+   - Pastikan tab **Materi & Kosakata** dan **Soal & Kunci Jawaban** tampil lengkap, uji **Minta Revisi** (tanpa catatan wajib memicu pesan validasi) dan **Setujui Konten**, lalu pastikan keputusan tercatat di `/validator/riwayat`.
+   - Buka `/validator/kamus`, saring status `Menunggu Tinjauan`, lalu uji **Minta Revisi** dan **Setujui** pada entri kamus Admin.
+2. **Mode Pratinjau Stateless (`/preview`):**
+   - Klik **Mode Pratinjau** (baik dari akun `validator` maupun `admin`), coba filter **Semua Status** vs **Hanya Terbit**, jalankan simulasi pelajaran dan kuis hingga layar hasil, lalu klik **Keluar Pratinjau** untuk memastikan kembali ke beranda peran masing-masing tanpa meninggalkan data progres atau XP di database.
 
 ---
 
-[Sebelumnya: Modul 08](./08-panel-admin-kurikulum-dan-validator.md) | [Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | [Selanjutnya: Modul 10](./10-konsolidasi-pengujian-dan-deployment.md)
+[Sebelumnya: Modul 08](./08-inc3b-panel-admin-kuis-kamus-dan-validator.md) | [Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | [Selanjutnya: Modul 10](./10-konsolidasi-pengujian-dan-deployment.md)
