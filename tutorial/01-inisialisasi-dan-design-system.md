@@ -174,10 +174,30 @@ Pastikan isi berkas `composer.json` dan `package.json` di root proyek sesuai den
 
 ### Bedah Kode Penting
 
-1. **Kombinasi `inertiajs/inertia-laravel` dan `tightenco/ziggy`:** Inertia menjembatani respons controller Laravel menjadi *props* React, sementara Ziggy membagikan daftar nama rute Laravel (`route(...)`) ke JavaScript sehingga tautan di frontend selalu sinkron dengan `routes/web.php`.
-2. **Pest 4 dengan `pest-plugin-laravel`:** Mengaktifkan sintaks pengujian ekspresif dan helper Laravel termasuk `assertInertia()` yang nanti dipakai di seluruh *Feature Test*. Izin `"pestphp/pest-plugin": true` pada bagian `config.allow-plugins` menjaga agar instalasi Composer tidak terhenti oleh prompt konfirmasi plugin.
-3. **Tailwind CSS v4 melalui `@tailwindcss/vite`:** Tailwind v4 tidak lagi membutuhkan berkas `tailwind.config.js` terpisah karena seluruh token tema (`@theme`) dideklarasikan langsung di dalam CSS dan dikompilasi oleh plugin Vite.
-4. **Penghapusan `resources/js/app.js` dan `welcome.blade.php`:** PASANKU memakai `.jsx` untuk seluruh kode React dan satu root HTML `resources/views/app.blade.php`. Menghapus berkas bawaan mencegah kebingungan saat proses bundling Vite.
+#### 1. `Perintah Inisialisasi Proyek & Pembersihan Berkas Bawaan (PowerShell)`
+- **Fungsi & Tujuan:** Menyiapkan struktur proyek Laravel baru, memasang seluruh dependensi backend/frontend inti PASANKU, serta menghapus berkas bawaan yang tidak terpakai agar tidak mengganggu alur bundling Vite dan Inertia.
+- **Penjelasan Kode:**
+  - `composer create-project laravel/laravel pasanku-clone` membentuk kerangka proyek Laravel terbaru.
+  - `composer require inertiajs/inertia-laravel tightenco/ziggy` memasang jembatan respons server-ke-React (Inertia) dan generator *named routes* ke sisi klien (`route(...)` dari Ziggy).
+  - `composer require --dev pestphp/pest pestphp/pest-plugin-laravel` memasang Pest sebagai *test runner* utama beserta helper Laravel termasuk `assertInertia()`.
+  - `npm install react react-dom @inertiajs/react lucide-react` memasang pustaka UI React 19, adapter Inertia sisi browser, serta paket ikon konsisten `lucide-react`.
+  - `npm install -D tailwindcss @tailwindcss/vite @vitejs/plugin-react concurrently` memasang Tailwind CSS v4 (berbasis plugin Vite tanpa `tailwind.config.js`), dukungan JSX/Fast Refresh React di Vite, dan utilitas menjalankan beberapa proses dev secara paralel.
+  - `Remove-Item -Path ... -ErrorAction SilentlyContinue` menghapus `resources/js/app.js` dan `resources/views/welcome.blade.php` secara aman karena PASANKU memakai `resources/js/app.jsx` dan satu root template `resources/views/app.blade.php`.
+
+#### 2. `composer.json`
+- **Fungsi & Tujuan:** Menjadi manifes resmi dependensi PHP, pemetaan *autoloading* PSR-4, skrip utilitas Composer, dan kebijakan plugin agar lingkungan backend identik antar mesin.
+- **Penjelasan Kode:**
+  - Blok `require` mengunci versi minimum `php: ^8.3`, `laravel/framework: ^13.17`, `inertiajs/inertia-laravel: ^3.8`, dan `tightenco/ziggy: ^2.7`; blok `require-dev` memuat `pestphp/pest: ^4.7`, `pestphp/pest-plugin-laravel: ^4.1`, `phpunit/phpunit: ^12.5.12`, serta perkakas pengembangan (`laravel/pint`, `mockery/mockery`, `fakerphp/faker`).
+  - Blok `autoload` & `autoload-dev` memetakan namespace `App\\` ke `app/`, `Database\\Factories\\` & `Database\\Seeders\\` ke `database/`, serta `Tests\\` ke `tests/`.
+  - Blok `scripts` menyediakan pintasan `setup` (install, salin `.env`, generate key, migrate, build frontend), `dev` (menjalankan `php artisan dev` tanpa batas timeout), dan `test` (membersihkan cache konfigurasi sebelum `php artisan test`).
+  - Blok `config.allow-plugins` mengaktifkan `"pestphp/pest-plugin": true` dan `"php-http/discovery": true` agar instalasi Composer berjalan non-interaktif tanpa terhenti prompt izin plugin.
+
+#### 3. `package.json`
+- **Fungsi & Tujuan:** Mendefinisikan paket JavaScript/React, skrip kompilasi Vite, dan mode modul ESM untuk seluruh lapisan antarmuka PASANKU.
+- **Penjelasan Kode:**
+  - `"type": "module"` mengaktifkan sintaks ES Modules (`import`/`export`) secara native pada `vite.config.js` dan berkas JS lainnya.
+  - Blok `scripts` menyediakan `npm run dev` (menjalankan server pengembangan Vite dengan HMR) dan `npm run build` (menghasilkan bundel produksi teroptimasi di `public/build/`).
+  - Blok `dependencies` menetapkan paket runtime frontend (`react` & `react-dom` `^19.3.1`, `@inertiajs/react: ^3.11.0`, `lucide-react: ^1.82.0`), sementara `devDependencies` menetapkan toolchain build (`vite: ^8.0.0`, `laravel-vite-plugin: ^3.1`, `@vitejs/plugin-react: ^6.3.0`, `tailwindcss` & `@tailwindcss/vite` `^4.0.0`, `concurrently`).
 
 ### Checkpoint Verifikasi
 
@@ -403,10 +423,56 @@ php artisan key:generate
 
 ### Bedah Kode Penting
 
-1. **Konfigurasi `.env.example` berbahasa Indonesia dan MySQL Laragon:** `APP_LOCALE=id`, `DB_CONNECTION=mysql`, `DB_DATABASE=pasanku`, dan `SESSION_DRIVER=database` menyiapkan aplikasi agar langsung cocok dengan lingkungan Laragon lokal sekaligus menggunakan sesi berbasis tabel `sessions`. Ingat bahwa `.env` wajib diabaikan oleh `.gitignore`.
-2. **Isolasi Pengujian di `phpunit.xml` dan `tests/Pest.php`:** `phpunit.xml` mengarahkan seluruh pengujian ke `sqlite` `:memory:` dan `BCRYPT_ROUNDS=4` agar *test suite* berjalan cepat dan tidak menyentuh database MySQL `pasanku` milik pengembangan. `tests/Pest.php` otomatis menerapkan `RefreshDatabase` untuk seluruh berkas di folder `tests/Feature`.
-3. **Urutan Direktif di `resources/views/app.blade.php`:** Direktif `@routes` (Ziggy) harus dimuat sebelum `@viteReactRefresh` dan `@vite(...)` agar objek `route()` tersedia saat skrip React dijalankan, sementara `@inertiaHead` dan `@inertia` menjadi titik kait judul halaman dinamis serta root DOM aplikasi.
-4. **Resolusi Halaman di `resources/js/app.jsx`:** Fungsi `resolvePageComponent` memetakan nama halaman yang dikirim dari `Inertia::render('NamaHalaman')` ke berkas `./Pages/NamaHalaman.jsx`, dan indikator loading atas memakai warna merek `#C92A2A` (`--color-brand`).
+#### 1. `.env.example`
+- **Fungsi & Tujuan:** Menjadi templat konfigurasi lingkungan lokal yang aman di-commit ke Git (tanpa rahasia) sebagai acuan pembuatan `.env` pada Laragon.
+- **Penjelasan Kode:**
+  - `APP_NAME="Pasanku"`, `APP_LOCALE=id`, `APP_FALLBACK_LOCALE=id`, dan `APP_FAKER_LOCALE=id_ID` menyetel identitas aplikasi serta bahasa default dan data dummy dalam Bahasa Indonesia.
+  - `DB_CONNECTION=mysql`, `DB_HOST=127.0.0.1`, `DB_PORT=3306`, `DB_DATABASE=pasanku`, `DB_USERNAME=root` mengarahkan koneksi utama ke MySQL lokal Laragon.
+  - `SESSION_DRIVER=database`, `QUEUE_CONNECTION=database`, dan `CACHE_STORE=database` menyimpan sesi, antrean, dan cache di tabel MySQL sehingga konsisten dengan migrasi bawaan Laravel.
+  - `BCRYPT_ROUNDS=12` menetapkan kekuatan hashing password yang aman untuk lingkungan aplikasi, sedangkan `VITE_APP_NAME="${APP_NAME}"` meneruskan nama aplikasi ke sisi frontend Vite.
+  - Berkas `.env` hasil salinannya tidak boleh masuk ke Git (dijaga oleh `.gitignore`).
+
+#### 2. `phpunit.xml`
+- **Fungsi & Tujuan:** Mengonfigurasi suite pengujian (`Unit` dan `Feature`) serta menimpa variabel lingkungan saat tes dijalankan agar pengujian berjalan cepat dan terisolasi total dari database pengembangan.
+- **Penjelasan Kode:**
+  - Blok `<testsuites>` mendaftarkan direktori `tests/Unit` dan `tests/Feature`; blok `<source>` menargetkan direktori `app` untuk cakupan kode.
+  - Di dalam `<php>`, `<env name="DB_CONNECTION" value="sqlite"/>` dan `<env name="DB_DATABASE" value=":memory:"/>` mengalihkan database tes ke SQLite dalam memori sehingga tidak pernah menyentuh database MySQL `pasanku`.
+  - `<env name="BCRYPT_ROUNDS" value="4"/>` mempercepat hashing password pada skenario autentikasi di tes, sementara `CACHE_STORE=array`, `SESSION_DRIVER=array`, `MAIL_MAILER=array`, dan `QUEUE_CONNECTION=sync` meniadakan ketergantungan I/O eksternal selama pengujian.
+
+#### 3. `tests/Pest.php`
+- **Fungsi & Tujuan:** Menjadi berkas bootstrap global Pest untuk menerapkan class dasar pengujian dan trait database secara otomatis pada direktori tertentu.
+- **Penjelasan Kode:**
+  - `pest()->extend(TestCase::class)->use(RefreshDatabase::class)->in('Feature')` memastikan setiap berkas tes di `tests/Feature` otomatis mewarisi `Tests\TestCase` dan menjalankan migrasi ulang (`RefreshDatabase`) di setiap kasus uji sehingga antar-tes tidak saling mencemari data.
+
+#### 4. `vite.config.js`
+- **Fungsi & Tujuan:** Mengatur bundler Vite untuk mengompilasi CSS Tailwind v4 dan entrypoint React JSX, sekaligus menghubungkan hot-reload Laravel.
+- **Penjelasan Kode:**
+  - Plugin `laravel({ input: ['resources/css/app.css', 'resources/js/app.jsx'], refresh: true })` mendaftarkan dua berkas masuk utama dan menyalakan refresh otomatis saat berkas Blade/PHP berubah.
+  - `react()` mengaktifkan transformasi JSX dan React Fast Refresh, sedangkan `tailwindcss()` (`@tailwindcss/vite`) mengompilasi direktif `@theme` dan utilitas Tailwind v4 tanpa perlu berkas konfigurasi terpisah.
+  - `server.watch.ignored: ['**/storage/framework/views/**']` mencegah file watcher Vite memicu reload berulang saat Laravel mengompilasi cache Blade.
+
+#### 5. `resources/views/app.blade.php`
+- **Fungsi & Tujuan:** Menjadi satu-satunya kerangka HTML (*root view*) tempat seluruh halaman Inertia + React dirender di browser.
+- **Penjelasan Kode:**
+  - `<html lang="id" style="color-scheme: light;">` mendeklarasikan bahasa dokumen Indonesia dan mengunci skema warna terang agar kontrol native browser serasi dengan palet hangat PASANKU.
+  - Urutan direktif di `<head>` bersifat krusial: `@routes` (Ziggy) dimuat lebih dulu agar helper global `route()` tersedia sebelum skrip React berjalan; diikuti `@viteReactRefresh`, `@vite(['resources/css/app.css', 'resources/js/app.jsx'])`, dan `@inertiaHead` (untuk menyuntikkan `<Head>` dinamis tiap halaman).
+  - Tag `<body>` menerapkan token tema dasar (`bg-canvas text-ink font-body antialiased selection:bg-accent/30 selection:text-ink`), lalu `@inertia` merender elemen root `<div id="app" data-page="...">` yang dibaca React.
+
+#### 6. `resources/js/app.jsx`
+- **Fungsi & Tujuan:** Menjadi titik masuk JavaScript sisi klien yang menginisialisasi Inertia.js, memetakan nama halaman ke komponen JSX, dan melakukan mounting React 19 ke DOM.
+- **Penjelasan Kode:**
+  - `const appName = import.meta.env.VITE_APP_NAME || 'Pasanku'` mengambil nama aplikasi dari `.env` dengan fallback `'Pasanku'`.
+  - `title: (title) => (title ? `${title} - ${appName}` : appName)` menyeragamkan format judul tab browser di seluruh halaman.
+  - `resolve: (name) => resolvePageComponent('./Pages/' + name + '.jsx', import.meta.glob('./Pages/**/*.jsx'))` memuat secara dinamis komponen React yang cocok dengan argumen `Inertia::render('NamaHalaman')` dari controller Laravel.
+  - `setup({ el, App, props })` memakai API React 19 `createRoot(el).render(<App {...props} />)` untuk mounting aplikasi, dan `progress: { color: '#C92A2A' }` mengatur warna bilah loading navigasi sesuai warna merek (`--color-brand`).
+
+#### 7. `Perintah Setup Database MySQL dan .env (PowerShell)`
+- **Fungsi & Tujuan:** Membuat skema database fisik MySQL `pasanku`, mengaktifkan berkas konfigurasi `.env`, dan membentuk kunci enkripsi aplikasi Laravel.
+- **Penjelasan Kode:**
+  - `Copy-Item .env.example .env` menyalin templat konfigurasi menjadi berkas aktif lokal.
+  - `php artisan key:generate` menghasilkan nilai `APP_KEY` acak berbasis base64 yang dipakai Laravel untuk mengenkripsi cookie, sesi, dan payload bertanda tangan.
+- **Breakdown Query & Database:**
+  - `CREATE DATABASE IF NOT EXISTS pasanku CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`: klausa `IF NOT EXISTS` membuat perintah bersifat idempoten (aman dijalankan ulang tanpa galat jika database sudah ada), sementara `CHARACTER SET utf8mb4` dan `COLLATE utf8mb4_unicode_ci` memastikan dukungan penuh karakter Unicode dan perbandingan teks yang konsisten pada MySQL 8.0+.
 
 ### Checkpoint Verifikasi
 
@@ -621,10 +687,21 @@ New-Item -ItemType Directory -Force -Path public/images
 
 ### Bedah Kode Penting
 
-1. **Blok `@theme` dengan palet terang hangat:** Warna latar `--color-canvas: #FFF9F0`, kartu `--color-surface: #FFFFFF`, teks utama `--color-ink: #4A1F0C`, warna merek merah crimson `--color-brand: #C92A2A`, emas aksen `--color-accent: #F5A623`, dan hijau sukses `--color-success: #2B7A4B` otomatis menghasilkan utilitas Tailwind seperti `bg-canvas`, `text-ink`, `border-border-subtle`, dan `bg-brand`. Perhatikan bahwa teks di atas `--color-accent` selalu memakai `--color-ink` agar kontras tetap memenuhi standar keterbacaan.
-2. **Utilitas tombol taktil 3D (`.tactile-brand`, `.tactile-accent`, `.tactile-success`, `.tactile-neutral`, `.tactile-locked`):** Efek kedalaman dicapai menggunakan `box-shadow: 0 4px 0 var(--color-*-lip)`. Saat tombol ditekan (`:active:not(:disabled)`), elemen bergeser turun `4px` (`translateY(4px)`) sementara tinggi bayangan menyusut menjadi `0` sehingga tombol terasa benar-benar tertekan.
-3. **Kursor interaktif dan *focus ring* di `@layer base`:** Semua tautan, tombol aktif, tab, dan input mendapat kursor `pointer` (atau `not-allowed` saat `disabled`), serta *outline* fokus `2px solid var(--color-brand)` pada `:focus-visible` untuk navigasi papan ketik yang jelas.
-4. **Animasi `slideUpFeedback` dan `prefers-reduced-motion`:** Kelas `.animate-slide-up` memunculkan panel umpan balik soal dan panel skor akhir dengan halus selama `200ms`. Jika sistem operasi pengguna mengaktifkan *reduce motion*, media query `@media (prefers-reduced-motion: reduce)` langsung memangkas durasi animasi dan transisi menjadi `0.01ms`.
+#### 1. `Aset Maskot di public/images/ (pasanku_app_icon.png, pasanku_logo_cream.png, pasanku_logo_full.png)`
+- **Fungsi & Tujuan:** Menyediakan aset identitas visual resmi PASANKU yang disajikan langsung sebagai berkas statis di `/images/...` untuk favicon, header navigasi, halaman tamu, dan komponen keadaan kosong.
+- **Penjelasan Kode:**
+  - `New-Item -ItemType Directory -Force -Path public/images` memastikan direktori target tersedia tanpa galat jika folder sudah ada.
+  - `pasanku_app_icon.png` dipakai sebagai favicon di `app.blade.php`, logo kecil di `GuestLayout`/`AppLayout`, serta ilustrasi `EmptyState`.
+  - `pasanku_logo_cream.png` memiliki latar `#FFF9F0` (`--color-canvas`) sehingga menyatu mulus pada halaman `Welcome`, `Login`, dan `Register`; `pasanku_logo_full.png` berlatar `#FFFFFF` untuk permukaan putih/dokumentasi.
+
+#### 2. `resources/css/app.css`
+- **Fungsi & Tujuan:** Menjadi sumber kebenaran tunggal *design system* PASANKU pada Tailwind CSS v4, mencakup pemindaian kelas, token warna/tipografi/radius/bayangan, gaya dasar aksesibilitas, kelas tombol taktil 3D, animasi umpan balik, dan dukungan *reduced motion*.
+- **Penjelasan Kode:**
+  - `@import "tailwindcss";` dan tiga direktif `@source` menginstruksikan Tailwind v4 memindai kelas utilitas pada view paginasi Laravel, cache Blade, serta seluruh berkas `resources/js/**/*.jsx`.
+  - Blok `@theme` mendaftarkan seluruh token semantik: latar (`--color-canvas`, `--color-surface`, `--color-surface-soft`, `--color-surface-highlight`), batas (`--color-border-subtle`, `--color-border-control`), teks (`--color-ink`, `--color-ink-soft`), merek merah crimson (`--color-brand`, `--color-brand-lip`, `--color-brand-tint`), aksen emas (`--color-accent`, `--color-accent-lip`, `--color-accent-border`, `--color-accent-tint`), sukses hijau (`--color-success`, `--color-success-lip`, `--color-success-tint`), terkunci (`--color-locked`), font (`--font-display`, `--font-body`), radius (`--radius-chip` hingga `--radius-panel`), dan `--shadow-focal`.
+  - Blok `@layer base` menetapkan `color-scheme: light`, warna latar & teks default pada `body`, font judul pada `h1, h2, h3, .font-display`, kursor `pointer` bagi seluruh kontrol interaktif aktif (dan `not-allowed` saat `disabled` atau `aria-disabled="true"`), serta *focus ring* `:focus-visible` (`outline: 2px solid var(--color-brand); outline-offset: 2px;`) untuk aksesibilitas navigasi papan ketik.
+  - Lima kelas taktil (`.tactile-brand`, `.tactile-accent`, `.tactile-success`, `.tactile-neutral`, `.tactile-locked`) membentuk efek tombol 3D lewat `box-shadow: 0 4px 0 var(--color-*-lip)`. Pada `:active:not(:disabled)`, tombol bergeser turun `translateY(4px)` dan bayangan menyusut ke `0` sehingga terasa benar-benar tertekan. Khusus `.tactile-accent`, warna teksnya dikunci ke `var(--color-ink)` agar kontras di atas emas tetap memenuhi standar keterbacaan.
+  - `@keyframes slideUpFeedback` dan `.animate-slide-up` menganimasikan panel umpan balik naik `16px` selama `200ms`, sedangkan `@media (prefers-reduced-motion: reduce)` memangkas seluruh durasi animasi/transisi menjadi `0.01ms` dan `scroll-behavior: auto` bagi pengguna yang sensitif terhadap gerak.
 
 ### Checkpoint Verifikasi
 
@@ -1082,10 +1159,60 @@ export default function QuestionSummary({ question }) {
 
 ### Bedah Kode Penting
 
-1. **Polimorfisme `TactileButton`:** Jika `href` diberikan dan `disabled` bernilai `false`, komponen otomatis merender `<Link>` milik Inertia agar navigasi SPA berjalan mulus; jika tidak, ia merender `<button>`. Tinggi minimum `min-h-12` (48px) melampaui batas minimum target sentuh 44px.
-2. **Aksesibilitas `StatusBadge` dan `ProgressBar`:** `StatusBadge` memadukan ikon `lucide-react` (`aria-hidden="true"`), border, warna latar, dan teks label sehingga status tetap terbaca bagi pengguna buta warna. `ProgressBar` memakai `role="progressbar"` lengkap dengan `aria-valuenow`, `aria-valuemin`, dan `aria-valuemax`.
-3. **Komponen Keadaan (`PageSkeleton`, `EmptyState`, `ErrorState`):** Ketiga komponen ini memenuhi standar desain untuk memuat data (`aria-busy="true"`), keadaan kosong dengan maskot `/images/pasanku_app_icon.png`, dan pesan galat dengan `role="alert"`.
-4. **Dukungan 4 Jenis Soal di `QuestionSummary`:** Satu komponen terpadu menangani pratinjau struktur soal beserta sorotan kunci jawaban untuk `multiple_choice`, `word_order`, `matching`, dan `fill_blank`, plus ekspor fungsi `questionTypeLabel` untuk halaman Admin dan Validator.
+#### 1. `resources/js/Components/UI/TactileButton.jsx`
+- **Fungsi & Tujuan:** Menyediakan tombol aksi utama PASANKU bergaya taktil 3D yang konsisten, memenuhi target sentuh minimal 44px, dan dapat bertindak sebagai `<button>` maupun tautan Inertia `<Link>`.
+- **Penjelasan Kode:**
+  - Peta `VARIANT_CLASSES` menerjemahkan prop `variant` (`brand`, `accent`, `success`, `neutral`) ke kelas CSS `.tactile-*` dari `app.css` dengan fallback aman ke `tactile-brand`.
+  - Kelas dasar menyertakan `min-h-12` (48px, melampaui standar aksesibilitas 44px), `rounded-[12px]`, `select-none`, dan `disabled:opacity-60`.
+  - Pencabangan `if (href && !disabled)` merender `<Link href={href}>` milik Inertia agar navigasi SPA berjalan tanpa *full page reload*; jika `href` kosong atau tombol `disabled`, komponen merender elemen `<button type={type} disabled={disabled}>` sehingga atribut `disabled` tetap efektif.
+
+#### 2. `resources/js/Components/UI/WovenDivider.jsx`
+- **Fungsi & Tujuan:** Menampilkan ornamen pemisah dekoratif berbentuk tiga wajik terinspirasi motif tenun dengan warna merek (`bg-brand`) dan aksen (`bg-accent`).
+- **Penjelasan Kode:**
+  - Memakai tiga elemen `<span>` yang diputar `rotate-45` dengan ukuran simetris (`h-2.5 w-2.5` di sisi kiri/kanan dan `h-3 w-3` di tengah).
+  - Atribut `aria-hidden="true"` menandai komponen sebagai elemen dekoratif murni sehingga diabaikan oleh *screen reader*.
+
+#### 3. `resources/js/Components/UI/ProgressBar.jsx`
+- **Fungsi & Tujuan:** Memvisualisasikan progres pelajaran, kuis, atau unit secara akurat dan aksesibel dalam rentang 0–100%.
+- **Penjelasan Kode:**
+  - Perhitungan `percentage` melindungi dari pembagian nol (`max > 0`) dan menjepit nilai dengan `Math.min(100, Math.max(0, Math.round((value / max) * 100)))`.
+  - Prop `tone` memilih warna pengisi `bg-accent` atau `bg-success` dengan transisi halus `transition-all duration-200`.
+  - Elemen pembungkus memakai semantik ARIA lengkap (`role="progressbar"`, `aria-label`, `aria-valuenow`, `aria-valuemin={0}`, `aria-valuemax={100}`) agar pembaca layar dapat mengumumkan progres secara akurat.
+
+#### 4. `resources/js/Components/UI/StatusBadge.jsx`
+- **Fungsi & Tujuan:** Menampilkan status alur konten (`draft`, `pending_review`, `pending`, `changes_requested`, `approved`, `published`) maupun status kelulusan/akses belajar (`passed`, `failed`, `locked`) secara seragam di seluruh peran.
+- **Penjelasan Kode:**
+  - Kamus `STATUS_MAP` memasangkan setiap status dengan tiga elemen sekaligus: `label` Bahasa Indonesia, `classes` warna latar/teks/border, dan `Icon` dari `lucide-react` (`Pencil`, `Clock`, `AlertTriangle`, `CheckCircle2`, `Globe`, `Lock`).
+  - Kombinasi ikon + teks + border menjamin status tidak pernah hanya mengandalkan perbedaan warna (ramah buta warna).
+  - Fallback `STATUS_MAP[status] ?? ...` dan prop opsional `labelOverride` menjaga komponen tetap aman jika menerima status tak dikenal atau membutuhkan teks khusus.
+
+#### 5. `resources/js/Components/UI/PageSkeleton.jsx`
+- **Fungsi & Tujuan:** Menampilkan kerangka muat (*loading placeholder*) berbentuk judul dan daftar kartu berdenyut (`animate-pulse`) selama data belum siap.
+- **Penjelasan Kode:**
+  - Menerima prop `rows` (default `3`) untuk menentukan jumlah baris kartu skeleton melalui `Array.from({ length: rows })`.
+  - Menetapkan `aria-busy="true"` dan `aria-label={label}` pada kontainer utama agar pengguna pembaca layar mengetahui konten sedang dimuat.
+
+#### 6. `resources/js/Components/UI/EmptyState.jsx`
+- **Fungsi & Tujuan:** Menyajikan tampilan standar yang ramah ketika suatu daftar, antrean, atau hasil pencarian kosong, lengkap dengan tombol aksi opsional.
+- **Penjelasan Kode:**
+  - Menampilkan ikon maskot `/images/pasanku_app_icon.png` berdimensi eksplisit (`width={64}`, `height={65}`), judul `title`, dan deskripsi `description`.
+  - Tombol CTA `<TactileButton variant="brand">` hanya dirender secara kondisional jika `actionLabel` diisi bersama `actionHref` (navigasi) atau `onAction` (callback klik).
+
+#### 7. `resources/js/Components/UI/ErrorState.jsx`
+- **Fungsi & Tujuan:** Menampilkan panel kesalahan yang mencolok namun jelas, disertai tautan kembali agar pengguna tidak terjebak di jalan buntu.
+- **Penjelasan Kode:**
+  - Kontainer utama diberi `role="alert"` sehingga pesan galat segera diumumkan oleh *assistive technology*.
+  - Memadukan latar `bg-brand-tint`, border `border-brand`, ikon `AlertCircle` (`aria-hidden="true"`), serta tombol `<TactileButton variant="neutral">` yang dirender apabila `backHref` tersedia.
+
+#### 8. `resources/js/Components/UI/QuestionSummary.jsx`
+- **Fungsi & Tujuan:** Meringkas isi soal sekaligus menyorot kunci jawaban untuk seluruh empat jenis soal terstruktur (`multiple_choice`, `word_order`, `matching`, `fill_blank`) pada panel Admin dan Validator (tidak pernah dipakai di halaman Learner).
+- **Penjelasan Kode:**
+  - Mengekspor fungsi helper `questionTypeLabel(type)` berbasis `QUESTION_TYPE_LABELS` untuk menampilkan nama jenis soal dalam Bahasa Indonesia secara konsisten.
+  - **Cabang `multiple_choice`:** Merender opsi `qData.options` dalam grid 1–2 kolom dan menyorot opsi yang `opt.id === aKey.correct_option` dengan `bg-success-tint`, `border-success`, serta ikon `CheckCircle2`.
+  - **Cabang `word_order`:** Memetakan `qData.words` menjadi `wordMap`, menampilkan seluruh potongan kata (membedakan kata yang dipakai vs pengecoh lewat `correctOrder.includes(w.id)`), lalu menampilkan baris "Kunci urutan" hasil gabungan `correctOrder.map((id) => wordMap[id] || id).join(' ')`.
+  - **Cabang `matching`:** Memetakan `qData.right_items` menjadi `rightMap` dan menampilkan setiap item kiri (`qData.left_items`) bersama pasangannya dari `aKey.pairs[left.id]`.
+  - **Cabang `fill_blank`:** Menampilkan kalimat berlubang `qData.template` beserta chip pilihan `qData.choices` yang menyorot `ch.id === aKey.correct_choice`.
+  - Jika tipe soal tidak dikenali, komponen mengembalikan `null` dengan aman.
 
 ### Checkpoint Verifikasi
 
@@ -1578,11 +1705,29 @@ export default function FocusLayout({
 
 ### Bedah Kode Penting
 
-1. **Adaptasi Guest Header di `GuestLayout.jsx`:** Apabila pengguna sudah masuk (`auth?.user`), tombol `Masuk` dan `Daftar` otomatis berganti menjadi `Buka Dasbor` menuju `/${auth.user.role}` sehingga pengguna yang masih login tidak kebingungan saat membuka halaman depan.
-2. **Navigasi Responsif Per Peran di `AppLayout.jsx`:** Fungsi `getNavConfig(role)` menyediakan 3 tab bawah untuk `learner` (`Belajar`, `Kamus`, `Profil`) dan 4 tab bawah untuk `admin` maupun `validator`, sementara di layar tablet/desktop (`md:` ke atas) beralih menjadi sidebar kiri tetap (`w-56 lg:w-[248px]`). Khusus `learner`, lencana total XP selalu muncul di sidebar dan bilah atas mobile.
-3. **Tata Letak `rightRail` Kondisional di `AppLayout.jsx`:** Saat prop `rightRail` dikirim (dipakai di `LearningPath` dan `Profile`), area utama berubah menjadi tata letak dua kolom pada breakpoint `xl` (`max-w-[896px]` untuk konten utama dan `xl:w-[360px]` untuk rail kanan). Saat `rightRail` kosong, konten utama memakai lebar penuh `max-w-[1120px]`.
-4. **Banner Mode Pratinjau dan Flash Message:** Baik `AppLayout` maupun `FocusLayout` mendukung prop `isPreview` untuk menampilkan pita amber bertuliskan `Mode Pratinjau: progres tidak disimpan`. `AppLayout` juga otomatis merender `flash.success` dan `flash.error` dari shared props Inertia dengan peran aksesibilitas `status` dan `alert`.
-5. **Kanvas Fokus 960px di `FocusLayout.jsx`:** Menghilangkan sidebar dan navigasi bawah agar Pelajar dapat berkonsentrasi penuh pada materi atau soal, cukup dengan tombol tutup `44x44px` (`w-11 h-11`) di kiri dan `<ProgressBar />` di bagian atas.
+#### 1. `resources/js/Layouts/GuestLayout.jsx`
+- **Fungsi & Tujuan:** Menjadi kerangka halaman publik dan autentikasi (`Welcome`, `Login`, `Register`) dengan bilah atas lengket (*sticky header*) yang ringkas dan adaptif terhadap status login.
+- **Penjelasan Kode:**
+  - Membaca shared props `auth` melalui `usePage().props`.
+  - Prop `showAuthLinks` (default `true`) memungkinkan halaman `Login` dan `Register` menyembunyikan tombol navigasi atas agar pengguna fokus ke formulir.
+  - Saat `showAuthLinks` aktif, header menampilkan tombol `Buka Dasbor` menuju `/${auth.user.role}` apabila pengguna sudah masuk (`auth?.user`), atau pasangan tautan `Masuk` (`/login`) dan `Daftar` (`/register`) bagi tamu. Semua tautan memakai tinggi minimum `min-h-11` (44px) sesuai standar target sentuh.
+
+#### 2. `resources/js/Layouts/AppLayout.jsx`
+- **Fungsi & Tujuan:** Menjadi kerangka utama aplikasi bagi pengguna terautentikasi (`learner`, `validator`, `admin`) yang menyatukan navigasi responsif per peran, informasi akun & XP, banner Mode Pratinjau, pesan *flash*, serta dukungan kolom kanan kondisional (`rightRail`).
+- **Penjelasan Kode:**
+  - **`getNavConfig(role)`:** Mengembalikan konfigurasi menu berbeda untuk `admin` (4 tab mobile, 5 item sidebar termasuk Mode Pratinjau), `validator` (4 tab mobile, 4 item sidebar), dan `learner` (3 tab mobile & 3 item sidebar: Belajar, Kamus, Profil).
+  - **`isRouteActive(url, item)`:** Membersihkan query string (`url.split('?')[0]`) lalu mencocokkan rute secara persis (`item.exact`) atau berdasarkan daftar awalan `item.matches` (misalnya menu Kurikulum Admin tetap aktif di `/admin/units`, `/admin/lessons`, dan `/admin/quizzes`).
+  - **Handler `handleLogout`:** Mengirim permintaan `router.post('/logout')` menggunakan metode POST (bukan GET) agar terlindungi proteksi CSRF Laravel.
+  - **Navigasi Responsif:** Pada tablet/desktop (`md:` ke atas), tampil `<aside>` kiri tetap (`md:w-56 lg:w-[248px] sticky top-0 h-screen`) dengan kartu pengguna, lencana `{user?.total_xp ?? 0} XP` khusus `learner`, dan tombol `Keluar`. Pada mobile (`< 768px`), tampil `<header>` atas dan `<nav>` bawah tetap (`grid-cols-3` untuk learner atau `grid-cols-4` untuk admin/validator) lengkap dengan `aria-current="page"` pada menu aktif.
+  - **Banner Pratinjau & Flash Message:** Jika `isPreview` bernilai `true`, pita amber `Mode Pratinjau: progres tidak disimpan` tampil lengket bersama slot `previewControls` dan tombol `Keluar Pratinjau` (`exitPreviewHref` kembali ke `/admin` atau `/validator`). Pesan `flash.success` dan `flash.error` dari `HandleInertiaRequests` dirender otomatis dengan `role="status"` dan `role="alert"`.
+  - **Tata Letak `rightRail`:** Bila prop `rightRail` diberikan, konten dibagi dua kolom di breakpoint `xl` (`max-w-[896px]` + `xl:w-[360px]`); bila kosong, konten utama memakai lebar terpusat `max-w-[1120px]`.
+
+#### 3. `resources/js/Layouts/FocusLayout.jsx`
+- **Fungsi & Tujuan:** Menyediakan kanvas bebas gangguan berlebar maksimal `960px` tanpa sidebar maupun navigasi bawah untuk sesi belajar (`LessonPlayer`), evaluasi (`QuizPlayer`), dan simulasi pratinjau.
+- **Penjelasan Kode:**
+  - Menerima prop `closeHref`, `progressValue`, `progressMax`, `progressTone`, `progressLabel`, dan `isPreview`.
+  - Bila `isPreview` aktif, pita atas `Mode Pratinjau: progres tidak disimpan` ditampilkan lengkap dengan tautan `Kembali ke Pratinjau` (`/preview`).
+  - Header fokus memuat tombol tutup `44x44px` (`w-11 h-11`) dengan `aria-label="Tutup sesi belajar"`, komponen `<ProgressBar />` yang merentang penuh (`flex-1 min-w-0`), serta label progres opsional di sisi kanan. Konten utama ditempatkan dalam `<main className="flex-1 w-full max-w-[960px] mx-auto ...">`.
 
 ### Checkpoint Verifikasi
 

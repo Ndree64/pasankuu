@@ -208,10 +208,31 @@ test('scoring service safely handles zero max points', function () {
 
 ### Bedah Kode Penting
 
-- **Pemuatan kunci jawaban hanya saat grading**: `gradeQuestion()` mengecek `$question->relationLoaded('answerKey')` dan hanya memanggil `$question->load('answerKey')` di server saat proses penilaian berlangsung. Dengan pola ini, controller yang menampilkan soal ke browser Pelajar tetap aman tanpa pernah eager-load `answerKey`.
-- **Union type `LessonQuestion|QuizQuestion`**: satu method `gradeQuestion()` dipakai ulang untuk menilai soal pelajaran maupun soal kuis bagian karena keduanya berbagi kontrak kolom `question_type`, `points`, dan relasi `answerKey`.
-- **Perbandingan string yang aman**: pada `gradeSingleChoice()` dan `gradeMatching()`, pengecekan `!== null` dilakukan sebelum casting `(string)` agar jawaban kosong (`null`) tidak pernah dianggap cocok secara tidak sengaja, lalu dibulatkan hingga 2 angka desimal pada skor parsial `matching`.
-- **Pengaman `calculatePercentage()`**: jika bobot total `$maxPoints <= 0`, method langsung mengembalikan `0.0` agar tidak memicu galat pembagian dengan nol.
+#### 1. `app/Services/ScoringService.php`
+- **Fungsi & Tujuan:** Menjadi mesin penilaian tunggal di sisi server untuk menilai jawaban Pelajar pada 4 tipe soal (`multiple_choice`, `word_order`, `fill_blank`, `matching`) baik untuk soal pelajaran (`LessonQuestion`) maupun soal kuis bagian (`QuizQuestion`), serta menghitung persentase skor akhir.
+- **Penjelasan Kode:**
+  - `gradeQuestion(LessonQuestion|QuizQuestion $question, array $responseData): array`: Menggunakan union type `LessonQuestion|QuizQuestion` agar satu method dapat dipakai ulang untuk pelajaran maupun kuis bagian karena keduanya berbagi kontrak `question_type`, `points`, dan relasi `answerKey`. Method ini mengecek `$question->relationLoaded('answerKey')`, memuat kunci jawaban secara *lazy* jika belum dimuat, mengonversi `$question->points` menjadi `float`, lalu men-dispatch penilaian dengan ekspresi `match ($question->question_type)` ke:
+    - `QuestionType::MultipleChoice` → `gradeSingleChoice()` dengan `$responseData['selected_option']` vs `$answerKey['correct_option']`.
+    - `QuestionType::WordOrder` → `gradeWordOrder()` dengan `$responseData['ordered_words']` vs `$answerKey['correct_order']`.
+    - `QuestionType::FillBlank` → `gradeSingleChoice()` dengan `$responseData['selected_choice']` vs `$answerKey['correct_choice']`.
+    - `QuestionType::Matching` → `gradeMatching()` dengan `$responseData['pairs']` vs `$answerKey['pairs']`.
+  - `calculatePercentage(float $earnedPoints, float $maxPoints): float`: Menghitung `round(($earnedPoints / $maxPoints) * 100, 2)` dengan pengaman `$maxPoints <= 0` mengembalikan `0.0` agar tidak pernah memicu galat *division by zero*.
+  - `gradeSingleChoice(mixed $selected, mixed $correct, float $maxPoints): array`: Memastikan `$selected !== null` dan `$correct !== null` sebelum membandingkan `(string) $selected === (string) $correct`, sehingga jawaban kosong (`null`) tidak pernah lolos secara tidak sengaja. Mengembalikan skor penuh `$maxPoints` jika benar atau `0.0` jika salah.
+  - `gradeWordOrder(mixed $givenOrder, mixed $expectedOrder, float $maxPoints): array`: Memvalidasi bahwa kedua input berupa array dan `$expectedOrder` tidak kosong. Menormalkan elemen dengan `array_values(array_map('strval', ...))` agar perbandingan identik (`===`) kebal terhadap perbedaan tipe atau key array. Bersifat benar-salah mutlak (*all-or-nothing*) sehingga kata pengecoh (*distractor*) yang ikut dipilih atau urutan yang kurang/terbalik langsung bernilai `false` dan `0.0`.
+  - `gradeMatching(mixed $givenPairs, mixed $expectedPairs, float $maxPoints): array`: Memvalidasi tipe array dan jumlah pasangan kunci > 0, lalu mengiterasi `$expectedPairs` (`$leftId => $rightId`) dan menghitung `$correctPairs` yang cocok secara string. Menghitung skor parsial proporsional `round(($correctPairs / $totalPairs) * $maxPoints, 2)`. Aturan domain: `earned_points` bersifat parsial, tetapi `is_correct` hanya `true` apabila `$correctPairs === $totalPairs` (seluruh pasangan benar).
+- **Breakdown Query & Transaksi:**
+  - `$question->load('answerKey')` di dalam `gradeQuestion()` (dipicu hanya saat `! $question->relationLoaded('answerKey')`): Menjalankan `SELECT` ke tabel `lesson_question_answer_keys` atau `quiz_question_answer_keys` tepat saat penilaian di server berlangsung. Alasan keamanan domain: controller Learner dilarang melakukan *eager-load* `answerKey` agar kunci jawaban tidak pernah ikut terserialisasi ke props Inertia (`data-page`) atau respons jaringan browser.
+  - Service ini bersifat *stateless* (hanya membaca relasi kunci jawaban tanpa operasi tulis DB), sehingga transaksi `DB::transaction()` dikelola oleh service pemanggil (`LearningService` / `QuizService`).
+
+#### 2. `tests/Unit/ScoringServiceTest.php`
+- **Fungsi & Tujuan:** Memverifikasi logika penilaian keempat jenis soal, skor parsial `matching`, dukungan kata pengecoh pada `word_order`, dan pengaman pembagian nol tanpa memerlukan koneksi database.
+- **Penjelasan Kode:**
+  - Test `scoring service grades multiple choice and fill blank questions`: Menguji `MultipleChoice` (poin 10, kunci `B`) dan `FillBlank` (poin 15, kunci `C`) untuk skenario jawaban benar (skor penuh) dan jawaban salah (`0.0`).
+  - Test `scoring service grades word order questions strictly with distractor support`: Menguji `WordOrder` dengan kunci `['W2', 'W1']` terhadap 5 kasus: urutan tepat (`true`, `10.0`), urutan terbalik `['W1', 'W2']`, jawaban kurang `['W2']`, jawaban menyertakan kata pengecoh `['W2', 'W1', 'W3']`, dan payload kosong `[]` (semuanya `false`, `0.0`).
+  - Test `scoring service grades matching questions with partial credit`: Menguji `Matching` berbobot 9 poin dengan 3 pasangan (`L1 => R2`, `L2 => R1`, `L3 => R3`). Saat 2 dari 3 pasangan benar, `is_correct` harus `false` dengan `earned_points = 6.0`; saat seluruh 3 pasangan benar, `is_correct` menjadi `true` dengan `earned_points = 9.0`.
+  - Test `scoring service safely handles zero max points`: Memastikan `calculatePercentage(0, 0)` mengembalikan `0.0` dan `calculatePercentage(75, 100)` mengembalikan `75.0`.
+- **Breakdown Query & Transaksi:**
+  - Tidak ada query database atau transaksi. Setiap test memakai `new LessonQuestion(...)` dan `$model->setRelation('answerKey', new LessonQuestionAnswerKey(...))` secara *in-memory*, sehingga `$question->relationLoaded('answerKey')` bernilai `true` dan `ScoringService` tidak perlu mengakses database sama sekali (eksekusi sangat cepat dan terisolasi).
 
 ### Checkpoint Verifikasi
 
@@ -454,9 +475,36 @@ test('gamification service prevents duplicate xp and awards badges idempotently'
 
 ### Bedah Kode Penting
 
-- **Idempotensi XP pada `awardXpOnce()`**: saat pelajaran diulang atau remedial di-submit ulang, query gabungan `(user_id, activity_type, reference_id)` memastikan tidak ada XP tambahan yang diberikan. Nilai kembali berupa `0` memudahkan controller atau UI mengetahui apakah XP baru benar-benar diperoleh pada percobaan tersebut.
-- **Rentang level pada `calculateLevelInfo()`**: iterasi menaik terhadap `LEVEL_TIERS` mencari tier tertinggi dengan `$totalXp >= $tier['min_xp']`. Pada level 5 (`next_xp === null`), persentase langsung ditetapkan `100`, sedangkan pada level 1 sampai 4 nilai persentase dijepit di antara `0` dan `100` dengan `min(100, max(0, ...))`.
-- **Return value `checkAndAwardBadges()`**: method ini hanya mengembalikan array badge yang *baru* saja diraih pada pemanggilan saat itu (`$awarded`). Jika dipanggil ulang saat kondisi Pelajar belum berubah, hasilnya adalah array kosong sehingga notifikasi "Badge Baru!" di UI tidak muncul berulang kali.
+#### 1. `app/Services/GamificationService.php`
+- **Fungsi & Tujuan:** Mengelola seluruh aturan gamifikasi sisi server bagi Pelajar: pemberian XP anti-duplikasi (`+10` pelajaran, `+5` remedial, `+25` kuis), pemetaan total XP ke 5 tingkatan level, serta evaluasi dan penganugerahan 5 lencana (*badge*) secara idempoten.
+- **Penjelasan Kode:**
+  - Konstanta `XP_LESSON = 10`, `XP_REMEDIAL = 5`, `XP_QUIZ = 25` dan `LEVEL_TIERS`: Menjadi satu sumber kebenaran nilai XP sesuai aturan domain serta ambang 5 level (`Pemula Pasan` 0–49, `Penjelajah Kata` 50–124, `Perangkai Kalimat` 125–224, `Penutur Muda` 225–349, `Penjaga Warisan` ≥ 350 dengan `next_xp = null`).
+  - `awardXpOnce(Profile $profile, XpActivityType $activityType, string $referenceId, int $xpAmount): int`: Memeriksa apakah transaksi XP untuk kombinasi `(user_id, activity_type, reference_id)` sudah tercatat. Jika sudah ada, mengembalikan `0`; jika belum, mencatat transaksi baru dan mengembalikan `$xpAmount`. Nilai kembali `0` memudahkan controller dan UI membedakan apakah XP baru benar-benar diperoleh.
+  - `totalXp(Profile $profile): int`: Menjumlahkan seluruh `xp_amount` milik Pelajar dari tabel `xp_transactions` dan mengonversinya ke `int`.
+  - `calculateLevelInfo(int $totalXp): array`: Mengiterasi `LEVEL_TIERS` secara menaik untuk menemukan tier tertinggi yang memenuhi `$totalXp >= $tier['min_xp']`. Pada level tertinggi (`next_xp === null`), `progress_percent` langsung bernilai `100`; pada level 1–4, persentase dihitung dari `($totalXp - min_xp) / (next_xp - min_xp) * 100` lalu dijepit dengan `min(100, max(0, ...))` agar tidak pernah keluar dari rentang 0–100.
+  - `checkAndAwardBadges(Profile $profile): array`: Mengumpulkan metrik capaian Pelajar (`completedLessonsCount`, `passedQuizIds`, `unit1QuizId`, `totalUnits`, `completedRemedialsCount`, `totalXp`), menyusun daftar `$eligibleCodes` untuk 5 badge (`first_lesson`, `first_unit`, `comeback_learner`, `xp_collector_100`, `curriculum_master`), lalu hanya menyisipkan dan mengembalikan badge yang **belum** dimiliki di `user_badges` agar notifikasi "Lencana Baru" di UI tidak muncul berulang.
+- **Breakdown Query & Transaksi:**
+  - `DB::transaction(...)` pada `awardXpOnce()`: Membungkus pengecekan `XpTransaction::where('user_id', ...)->where('activity_type', ...)->where('reference_id', ...)->first()` dan `XpTransaction::create([...])` agar atomik. Aturan domain: XP tidak boleh ganda (juga diperkuat oleh *unique constraint* pada tabel `xp_transactions`).
+  - `XpTransaction::where('user_id', $profile->id)->sum('xp_amount')` pada `totalXp()`: Agregasi `SUM` langsung di MySQL tanpa memuat semua baris transaksi ke memori PHP.
+  - Query metrik pada `checkAndAwardBadges()`:
+    - `LearnerLessonProgress::where('user_id', $profile->id)->where('status', 'completed')->count()` → syarat `first_lesson` (≥ 1 pelajaran lulus).
+    - `QuizAttempt::where('user_id', $profile->id)->where('status', AttemptStatus::Passed)->pluck('quiz_id')->unique()` → daftar unik kuis yang pernah lulus.
+    - `Unit::where('order_number', 1)->first()?->quiz?->id` dan `Unit::count()` → mengecek kelulusan kuis Bagian 1 (`first_unit`) serta kelulusan kuis seluruh bagian (`curriculum_master`).
+    - `RemedialAssignment::where('user_id', $profile->id)->where('status', RemedialStatus::Completed)->count()` → syarat `comeback_learner` (≥ 1 remedial selesai).
+    - `Badge::whereIn('code', $eligibleCodes)->get()` dilanjutkan pengecekan `UserBadge::where('user_id', $profile->id)->where('badge_id', $badge->id)->exists()` sebelum `UserBadge::create([...])` → menjamin penganugerahan badge idempoten tanpa duplikasi baris.
+
+#### 2. `tests/Unit/GamificationServiceTest.php`
+- **Fungsi & Tujuan:** Menguji secara terintegrasi dengan database pengujian (`RefreshDatabase`) bahwa `GamificationService` mencegah XP ganda, menganugerahkan badge hanya sekali, dan memetakan level dengan akurat.
+- **Penjelasan Kode:**
+  - Menggunakan `uses(Tests\TestCase::class, RefreshDatabase::class)` agar setiap eksekusi test berjalan pada skema database yang bersih.
+  - Test `gamification service prevents duplicate xp and awards badges idempotently`:
+    1. Menjalankan seeder `BadgeSeeder` dan `InitialCurriculumSeeder`, lalu membuat akun `User` dan `Profile` berperan `UserRole::Learner`.
+    2. Memanggil `awardXpOnce()` dua kali untuk `lesson->id` yang sama: panggilan pertama harus mengembalikan `10`, panggilan kedua `0`, dan `totalXp()` tetap `10`.
+    3. Mencatat `LearnerLessonProgress` berstatus `completed`, lalu memanggil `checkAndAwardBadges()` dua kali: panggilan pertama harus mengandung kode `first_lesson`, sedangkan panggilan kedua harus mengembalikan array kosong (`toBeEmpty()`).
+    4. Memverifikasi `calculateLevelInfo(130)` mengembalikan `level = 3` (`Perangkai Kalimat`, rentang 125–224 XP).
+- **Breakdown Query & Transaksi:**
+  - `$this->seed([BadgeSeeder::class, InitialCurriculumSeeder::class])`: Mengisi master 5 lencana di tabel `badges` serta struktur kurikulum awal di `units` dan `lessons`.
+  - `User::create(...)`, `Profile::create(...)`, `Lesson::firstOrFail()`, dan `LearnerLessonProgress::create(...)`: Menyiapkan data relasional nyata di database uji sehingga seluruh query `where`, `sum`, `count`, `pluck`, dan `exists` di `GamificationService` benar-benar terverifikasi terhadap skema MySQL/SQLite.
 
 ### Checkpoint Verifikasi
 
@@ -639,9 +687,30 @@ test('recommendation service groups errors by primary_lesson_id, breaks ties by 
 
 ### Bedah Kode Penting
 
-- **Proyeksi relasi yang hemat query**: `with('question.primaryLesson:id,order_number,content_version,title')` langsung memuat data pelajaran induk tanpa query N+1 ketika menghitung jumlah kesalahan tiap pelajaran.
-- **Tie-breaker deterministik**: fungsi pembanding di `sort()` memakai operator spaceship (`<=>`) dua tingkat: pertama `error_count` secara menurun (`$b <=> $a`), lalu `lesson_order` secara menaik (`$a <=> $b`). Dengan demikian urutan rekomendasi selalu stabil.
-- **Snapshot `content_version`**: setiap `RemedialAssignment` menyimpan `content_version` pelajaran pada saat rekomendasi dibuat, bersama `priority_order` (`1`, `2`, `3`) dan status awal `RemedialStatus::Pending` di dalam `DB::transaction()`.
+#### 1. `app/Services/RecommendationService.php`
+- **Fungsi & Tujuan:** Mengimplementasikan algoritma rekomendasi remedial adaptif ketika Pelajar gagal pada Kuis Bagian (skor < 75), dengan memilih maksimal 3 pelajaran sumber kesalahan terbanyak untuk dipelajari ulang sebelum kuis boleh diulang.
+- **Penjelasan Kode:**
+  - `generateFromFailedQuiz(QuizAttempt $quizAttempt): Collection`:
+    1. Mengambil seluruh `QuizResponse` yang salah (`is_correct = false`) pada percobaan kuis tersebut. Jika kosong, langsung mengembalikan `collect()`.
+    2. Mengelompokkan jawaban salah dengan `groupBy(fn ($response) => $response->question->primary_lesson_id)` lalu memetakan setiap kelompok menjadi ringkasan berisi `lesson_id`, `lesson_order` (fallback `999`), `content_version` (fallback `1`), dan `error_count` (`$items->count()`).
+    3. Mengurutkan hasil secara deterministik di `sort()` memakai operator spaceship (`<=>`) dua tingkat: pertama `error_count DESC` (`$b['error_count'] <=> $a['error_count']`), lalu *tie-breaker* `lesson_order ASC` (`$a['lesson_order'] <=> $b['lesson_order']`).
+    4. Memotong daftar menjadi maksimal 3 pelajaran dengan `->take(3)->values()`.
+    5. Menyimpan setiap item sebagai baris `RemedialAssignment` dengan `priority_order` (`$index + 1` yaitu 1, 2, 3), *snapshot* `content_version`, dan status awal `RemedialStatus::Pending`.
+- **Breakdown Query & Transaksi:**
+  - `$quizAttempt->responses()->with('question.primaryLesson:id,order_number,content_version,title')->where('is_correct', false)->get()`: Melakukan *eager-loading* bersarang dengan proyeksi kolom eksplisit pada `primaryLesson` untuk mencegah masalah N+1 query sekaligus menghemat memori saat mengelompokkan kesalahan berdasarkan `primary_lesson_id`.
+  - `DB::transaction(...)` membungkus loop `RemedialAssignment::create([...])`: Menjamin seluruh 1–3 rekomendasi remedial untuk satu percobaan kuis gagal tersimpan secara atomik (tidak pernah hanya tersimpan sebagian jika terjadi kegagalan di tengah proses).
+
+#### 2. `tests/Unit/RecommendationServiceTest.php`
+- **Fungsi & Tujuan:** Memverifikasi secara presisi tiga aturan domain algoritma remedial: pengelompokan kesalahan per `primary_lesson_id`, *tie-breaker* berdasarkan `order_number ASC`, dan pembatasan maksimal 3 rekomendasi.
+- **Penjelasan Kode:**
+  - Menyiapkan 1 Pelajar, Bagian 1 beserta 5 pelajarannya (`keyBy('order_number')`), kuis Bagian 1, dan 1 `QuizAttempt` berstatus `AttemptStatus::Failed` (skor 40).
+  - Menyusun distribusi kesalahan terkontrol `$errorDistribution = [1 => 1, 2 => 2, 4 => 2, 5 => 3]`:
+    - Pelajaran 5: 3 salah → wajib menjadi prioritas #1 (`$recommendations[0]`).
+    - Pelajaran 2 dan Pelajaran 4: sama-sama 2 salah → *tie-breaker* `order_number ASC` menempatkan Pelajaran 2 di prioritas #2 (`$recommendations[1]`) dan Pelajaran 4 di prioritas #3 (`$recommendations[2]`).
+    - Pelajaran 1: 1 salah → terpotong oleh batas maksimal 3 rekomendasi (`toHaveCount(3)`).
+- **Breakdown Query & Transaksi:**
+  - `Unit::where('order_number', 1)->firstOrFail()`, `Lesson::where('unit_id', $unit->id)->orderBy('order_number')->get()->keyBy('order_number')`, dan `UnitQuiz::where('unit_id', $unit->id)->firstOrFail()`: Mengambil data kurikulum hasil `InitialCurriculumSeeder`.
+  - Loop `QuizQuestion::create(...)` dan `QuizResponse::create(...)` dengan `is_correct => false`: Menyisipkan 8 soal kuis beserta 8 jawaban salah ke database uji agar `RecommendationService::generateFromFailedQuiz($attempt)` mengeksekusi query relasi `responses -> question -> primaryLesson` dan transaksi `INSERT` ke `remedial_assignments` secara nyata.
 
 ### Checkpoint Verifikasi
 
@@ -792,9 +861,21 @@ class AccessControlService
 
 ### Bedah Kode Penting
 
-- **Pengecekan `completed_content_version`**: pada `isLessonCompleted()`, kelulusan pelajaran dicocokkan dengan `$lesson->content_version` agar progres selalu konsisten dengan versi konten yang terakhir diterbitkan.
-- **Pemblokiran Kuis Bagian berbasis remedial terbaru**: `activeRemedialsForUnit()` mengambil `QuizAttempt` terakhir yang sudah selesai (`Passed` atau `Failed`) berdasarkan `attempt_number DESC`. Jika attempt terbaru berstatus `Passed`, daftar remedial dianggap kosong sehingga Pelajar bebas mengulang kuis kapan saja; jika berstatus `Failed`, seluruh remedial dari attempt tersebut harus berstatus `Completed` sebelum `canStartUnitQuiz()` mengembalikan `allowed => true`.
-- **Format kembalian terstruktur**: `canStartUnitQuiz()` mengembalikan `['allowed' => bool, 'reason' => ?string]` sehingga controller dapat langsung memblokir request HTTP sekaligus mengirim pesan alasan yang ramah ke UI Pelajar.
+#### 1. `app/Services/AccessControlService.php`
+- **Fungsi & Tujuan:** Menjadi satu sumber kebenaran (*single source of truth*) di sisi server untuk seluruh aturan keterbukaan unit, urutan penyelesaian pelajaran, deteksi remedial aktif, dan kelayakan memulai Kuis Bagian bagi Pelajar.
+- **Penjelasan Kode:**
+  - `isUnitUnlocked(Profile $profile, Unit $unit): bool`: Mengecek apakah unit sudah terbuka bagi Pelajar. Sesuai aturan domain, unit yang sudah tercatat di `unit_unlocks` tidak pernah dikunci kembali.
+  - `isLessonCompleted(Profile $profile, Lesson $lesson): bool`: Mengecek apakah Pelajar sudah menyelesaikan pelajaran pada `content_version` terkini. Jika Admin mengedit pelajaran yang sudah terbit dan menaikkan `content_version`, metode ini otomatis mengembalikan `false` hingga Pelajar menyelesaikan versi terbaru.
+  - `isLessonUnlocked(Profile $profile, Lesson $lesson): bool`: Menegakkan 3 syarat berurutan: (1) status pelajaran wajib `ContentStatus::Published`, (2) unit induk harus sudah terbuka (`isUnitUnlocked`), dan (3) jika `order_number <= 1` langsung terbuka, selain itu pelajaran sebelumnya di unit yang sama harus sudah lulus (`isLessonCompleted`).
+  - `activeRemedialsForUnit(Profile $profile, Unit $unit)`: Mengambil daftar rekomendasi remedial yang masih relevan untuk suatu unit berdasarkan percobaan kuis terakhir yang telah selesai (`Passed` atau `Failed`). Jika belum pernah mencoba atau percobaan terakhir sudah `Passed`, mengembalikan koleksi kosong `collect()`.
+  - `canStartUnitQuiz(Profile $profile, Unit $unit): array`: Memeriksa 5 gerbang kelayakan Kuis Bagian secara berurutan dan mengembalikan format terstruktur `['allowed' => bool, 'reason' => ?string]`: (1) kuis ada dan berstatus `Published`, (2) unit terbuka, (3) minimal tersedia 5 pelajaran dalam unit, (4) seluruh pelajaran dalam unit berstatus `Published` dan telah diselesaikan (`isLessonCompleted`), dan (5) tidak ada `RemedialAssignment` dari percobaan gagal terbaru yang statusnya belum `RemedialStatus::Completed`. Format kembalian ini memungkinkan controller menolak request HTTP sekaligus meneruskan pesan alasan yang jelas ke UI.
+- **Breakdown Query & Transaksi:**
+  - `UnitUnlock::where('user_id', $profile->id)->where('unit_id', $unit->id)->exists()` pada `isUnitUnlocked()`: Query `EXISTS` ringan tanpa memuat kolom model penuh.
+  - `LearnerLessonProgress::where('user_id', $profile->id)->where('lesson_id', $lesson->id)->where('status', 'completed')->where('completed_content_version', $lesson->content_version)->exists()` pada `isLessonCompleted()`: Memastikan progres yang dihitung sesuai dengan versi konten yang sedang aktif.
+  - `Lesson::where('unit_id', $unit->id)->where('order_number', '<', $lesson->order_number)->orderByDesc('order_number')->first()` pada `isLessonUnlocked()`: Mengambil tepat satu pelajaran tepat sebelum pelajaran saat ini secara aman meski nomor urut memiliki celah.
+  - `QuizAttempt::where('user_id', $profile->id)->where('quiz_id', $quiz->id)->whereIn('status', [AttemptStatus::Passed, AttemptStatus::Failed])->orderByDesc('attempt_number')->first()` pada `activeRemedialsForUnit()`: Sengaja mengabaikan percobaan `InProgress` agar status remedial selalu merujuk pada hasil evaluasi final terakhir.
+  - `RemedialAssignment::with('lesson:id,title,order_number,unit_id')->where('user_id', $profile->id)->where('quiz_attempt_id', $latestAttempt->id)->orderBy('priority_order')->get()`: Memuat daftar remedial terurut prioritas (`1..3`) sekaligus proyeksi kolom minimal `lesson` agar siap ditampilkan di kartu remedial `LearningPath` tanpa N+1 query.
+  - `$unit->lessons()->orderBy('order_number')->get()` pada `canStartUnitQuiz()`: Mengambil seluruh pelajaran dalam unit untuk memvalidasi kelengkapan 5 pelajaran `Published` dan status kelulusan masing-masing. Service ini murni pembacaan (*read-only*) sehingga tidak memerlukan `DB::transaction()`.
 
 ### Checkpoint Verifikasi
 
@@ -1930,12 +2011,56 @@ export default function QuestionEditor({
 
 ### Bedah Kode Penting
 
-- **Aksesibilitas dan target sentuh**: `MultipleChoice.jsx`, `WordOrder.jsx`, `MatchingPairs.jsx`, dan `FillBlank.jsx` memakai tinggi minimum `min-h-11`/`min-h-12` (minimal 44px–48px), atribut `role="radiogroup"`, `role="radio"`, dan `aria-checked`, serta indikator ikon (`Check`, `X`, angka urutan, atau badge nomor `Link2`) sehingga status pilihan tidak hanya mengandalkan warna.
-- **Kontras warna pada token aksen**: pada `MatchingPairs.jsx`, item kiri yang sedang aktif dipilih memakai `bg-accent text-ink` sesuai aturan desain bahwa teks di atas `--color-accent` wajib memakai `--color-ink`. Selain itu, memilih item kanan baru akan menimpa pasangan lama jika `rightId` tersebut sudah terpasang pada item kiri lain agar pemetaan selalu 1-lawan-1.
-- **Integritas ID dan kunci saat mengedit di `QuestionEditor.jsx`**:
-  - Fungsi `removeOptionItem()` mengindeks ulang huruf `A` sampai `F` serta menyesuaikan `correct_option` atau `correct_choice` agar tidak menunjuk ke ID yang terhapus.
-  - Fungsi `nextNumericSuffix()` mencari akhiran angka terbesar agar penambahan pasangan matching baru (`L4`, `R4`, dan seterusnya) tidak bentrok dengan ID yang tersisa setelah penghapusan.
-  - Fungsi `removeMatchingPair()` memastikan setiap `left_items` yang tersisa tetap terpetakan ke `right_items` yang valid dengan fallback otomatis.
+#### 1. `resources/js/Components/Questions/MultipleChoice.jsx`
+- **Fungsi & Tujuan:** Komponen soal pilihan ganda tunggal (*controlled component*) yang dipakai ulang di `LessonPlayer`, `QuizPlayer`, dan Mode Pratinjau untuk soal tipe `multiple_choice` (termasuk terjemahan Bahasa Pasan ↔ Bahasa Indonesia).
+- **Penjelasan Kode:**
+  - **Props:** `question` (sumber `question_text` dan `question_data.options`), `value` (`{ selected_option }`), `onChange`, dan `disabled`.
+  - **Handler & Rendering:** Membaca `selectedOption = value?.selected_option || ''`. Saat tombol opsi diklik, memanggil `onChange({ selected_option: opt.id })` yang selaras dengan payload yang diharapkan `ScoringService::gradeQuestion()`. Opsi terpilih disorot dengan `bg-surface-highlight border-2 border-brand`, badge huruf `bg-brand text-white`, serta ikon `Check` agar status pilihan tidak hanya mengandalkan warna.
+  - **Aksesibilitas:** Wadah memakai `role="radiogroup"` dan `aria-label={question.question_text}`, setiap tombol opsi memakai `role="radio"`, `aria-checked={isSelected}`, serta tinggi minimum `min-h-12` (48px, melampaui target sentuh ≥ 44px).
+
+#### 2. `resources/js/Components/Questions/MatchingPairs.jsx`
+- **Fungsi & Tujuan:** Komponen soal mencocokkan pasangan kiri dan kanan (`matching`) dengan interaksi ketuk kiri-lalu-kanan agar ramah perangkat sentuh maupun navigasi keyboard.
+- **Penjelasan Kode:**
+  - **Props & State:** Menerima `question` (`left_items`, `right_items`), `value` (`{ pairs }`), `onChange`, dan `disabled`. Menyimpan state lokal `selectedLeft` (`useState(null)`) untuk melacak item kiri yang sedang aktif menunggu pasangan.
+  - **Handler:**
+    - `handleLeftClick(leftId)`: Men-toggle `selectedLeft` (klik ulang membatalkan pilihan).
+    - `handleRightClick(rightId)`: Aktif hanya jika `selectedLeft` terisi; menyalin `pairs`, menghapus pemetaan lama yang sudah menunjuk ke `rightId` agar hubungan selalu 1-lawan-1, menetapkan `nextPairs[selectedLeft] = rightId`, mengirim `{ pairs: nextPairs }` lewat `onChange`, lalu mereset `selectedLeft` ke `null`.
+    - Tombol **Atur Ulang Pasangan**: Mereset `selectedLeft` dan memanggil `onChange({ pairs: {} })`.
+  - **Helper & Rendering:** `pairIndexForLeft()` dan `pairIndexForRight()` menghitung nomor indeks pasangan (1, 2, 3, …) untuk menampilkan badge `Link2` bernomor di kedua kolom sehingga pasangan yang terhubung mudah dikenali tanpa hanya mengandalkan warna. Item kiri yang sedang aktif memakai `bg-accent text-ink` (mematuhi aturan kontras teks `--color-ink` di atas `--color-accent`).
+  - **Aksesibilitas:** Tata letak responsif `grid-cols-1 sm:grid-cols-2`, tombol kanan otomatis `disabled` saat `!selectedLeft`, dan seluruh tombol memiliki tinggi minimum `min-h-11` / `min-h-12`.
+
+#### 3. `resources/js/Components/Questions/FillBlank.jsx`
+- **Fungsi & Tujuan:** Komponen soal kalimat rumpang (`fill_blank`) yang menampilkan pratinjau kalimat secara langsung dengan bagian kosong terisi saat Pelajar memilih opsi.
+- **Penjelasan Kode:**
+  - **Props:** `question` (`question_data.template`, `question_data.choices`), `value` (`{ selected_choice }`), `onChange`, dan `disabled`.
+  - **Rendering:** Memecah `template` dengan `template.split('___')` dan menyisipkan kotak bergaris putus-putus (`border-dashed border-brand`) di setiap jeda antar potongan. Kotak tersebut menampilkan `selectedLabel` (dicari dari `choices`) atau placeholder `'......'` jika belum ada pilihan. Daftar pilihan dirender dalam grid responsif `grid-cols-1 sm:grid-cols-2`, memanggil `onChange({ selected_choice: ch.id })` saat diklik, dan menampilkan ikon `Check` pada pilihan aktif.
+  - **Aksesibilitas:** Daftar pilihan memakai `role="radiogroup"` dengan `aria-label={question.question_text}`, tiap tombol memakai `role="radio"`, `aria-checked={isSelected}`, dan tinggi `min-h-12`.
+
+#### 4. `resources/js/Components/Questions/WordOrder.jsx`
+- **Fungsi & Tujuan:** Komponen soal susun kata (`word_order`) yang memungkinkan Pelajar mengetuk balok kata dari bank kata secara berurutan ke area susunan jawaban (mendukung adanya kata pengecoh yang tidak harus dipakai semua).
+- **Penjelasan Kode:**
+  - **Props & Data Turunan:** Menerima `question` (`question_data.words`), `value` (`{ ordered_words }`), `onChange`, dan `disabled`. Membentuk `wordMap` (`Object.fromEntries`) untuk pencarian cepat objek kata berdasarkan `word.id`.
+  - **Handler:**
+    - `emitOrder(nextOrder)`: Mengirim `{ ordered_words: nextOrder }` jika terisi, atau `null` jika kosong (sehingga tombol "Periksa Jawaban" di pemutar otomatis nonaktif saat susunan dikosongkan).
+    - `handleAddWord(wordId)`: Mencegah duplikasi dengan `orderedIds.includes(wordId)` lalu menambahkan ke akhir susunan.
+    - `handleRemoveWord(wordId)`: Menghapus kata tertentu dari area susunan jawaban dan mengembalikannya ke bank kata.
+    - `handleReset()`: Mengosongkan seluruh susunan lewat `onChange(null)`.
+  - **Rendering & Aksesibilitas:** Area susunan jawaban dibungkus `role="region"` berlabel `"Area susunan jawaban"`; setiap balok terpilih menampilkan nomor urut (`idx + 1`), teks kata, ikon `X`, dan `aria-label` deskriptif (`Hapus kata ... dari posisi ...`). Bank kata memakai `role="group"`, atribut `aria-pressed={isUsed}`, menonaktifkan balok yang sudah dipakai (`disabled={disabled || isUsed}`), serta menjaga seluruh target sentuh minimal `min-h-11` (44px).
+
+#### 5. `resources/js/Components/Admin/QuestionEditor.jsx`
+- **Fungsi & Tujuan:** Formulir terstruktur untuk Admin (dipakai pada editor soal Pelajaran dan editor Kuis Bagian) guna membuat atau mengedit `question_data` dan `answer_key` keempat jenis soal secara konsisten tanpa menulis JSON mentah.
+- **Penjelasan Kode:**
+  - **Helper Modul:**
+    - `nextNumericSuffix(items, prefix)`: Mencari akhiran angka terbesar dari pola `prefix + angka` (misalnya `L1..L3`, `W1..W3`) lalu menambah 1 agar penambahan item baru tidak pernah bentrok dengan ID yang tersisa setelah penghapusan.
+    - `buildInitialState(initialQuestion, unitLessons)`: Menginisialisasi seluruh field formulir sekaligus untuk keempat tipe soal agar pergantian `question_type` di dropdown tidak menghilangkan data sementara, sekaligus mengisi nilai default saat membuat soal baru.
+    - `collectErrorMessages(errors)`: Menyaring pesan error validasi server (termasuk nested key `question_data.*` dan `answer_key.*`) untuk ditampilkan di banner `role="alert"`.
+  - **State & Handler:**
+    - `form` (`useState(() => buildInitialState(...))`): Menyimpan seluruh state editor.
+    - `handleSubmit(e)`: Menyusun `question_data` dan `answer_key` sesuai `form.question_type`, mengonversi `points` ke `Number`, menyertakan `primary_lesson_id` secara kondisional ketika `unitLessons` diberikan (khusus editor Kuis Bagian), lalu memanggil `onSubmit(payload)`.
+    - `addOptionItem()` & `removeOptionItem()` (dipakai bersama oleh `multiple_choice` dan `fill_blank`, batas 2–6 opsi): Mengindeks ulang huruf `A`–`F` saat opsi dihapus dan memetakan ulang `correct_option` / `correct_choice` agar tidak pernah menunjuk ke ID yang terhapus.
+    - `addMatchingPair()` & `removeMatchingPair()` (batas 2–8 pasangan): Menambah pasangan `Ln`/`Rn` baru atau menghapus pasangan sembari memperbaiki peta `pairs` agar setiap `left_items` yang tersisa selalu menunjuk ke `right_items` yang valid dengan fallback otomatis.
+    - `addWordBlock()` & `removeWordBlock()` (batas 2–12 balok kata): Menambah balok `Wn` atau menghapus balok sambil menyaring `correct_order` agar ID yang dihapus ikut hilang dari kunci urutan.
+  - **Rendering & Aksesibilitas:** Menyediakan pratinjau langsung kunci urutan pada `word_order` (dengan peringatan jika < 2 balok dipilih) serta pratinjau langsung token `___` pada `fill_blank` (dengan peringatan jika `___` belum ditulis). Seluruh input memiliki `<label htmlFor>` atau `aria-label`, tombol aksi memenuhi `min-h-11` / `min-w-11`, dan seluruh kontrol menghormati prop `disabled` (misalnya saat konten terkunci di status `pending_review`).
 
 ### Checkpoint Verifikasi
 

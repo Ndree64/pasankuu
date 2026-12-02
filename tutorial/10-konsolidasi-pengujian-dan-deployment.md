@@ -184,13 +184,35 @@ class ExampleTest extends TestCase
 
 ### Bedah Kode Penting
 
-1. **Pemisahan rute berbasis peran dan `EnsureUserHasRole`**:
-   - Setiap prefiks `/learner`, `/validator`, dan `/admin` dilindungi pasangan middleware `['auth', 'role:...']`, sehingga permintaan lintas peran (termasuk akun dengan `is_active = false`) langsung ditolak dengan HTTP `403`.
-   - Rute `/preview` mengizinkan dua peran secara eksplisit melalui `role:admin,validator`, sehingga `learner` tidak dapat membuka simulasi *stateless* maupun melihat konten yang belum terbit.
-2. **Pengalihan rute Papan Skor (`Route::redirect`)**:
-   - Baris `Route::redirect('/papan-skor', '/learner/profil')->name('leaderboard');` di dalam grup `learner` menjaga kompatibilitas tautan lama sekaligus mengarahkan pengguna ke tampilan profil terintegrasi.
-3. **Konsistensi nama rute untuk Ziggy**:
-   - Seluruh rute memiliki awalan nama (`learner.*`, `validator.*`, `admin.*`, `preview.*`) yang dapat dipanggil dari sisi React jika diperlukan melalui helper `route()`.
+#### 1. `routes/web.php`
+
+- **Fungsi & Tujuan:** Menjadi peta rute tunggal seluruh aplikasi PASANKU yang mengisolasi area `guest`, `learner`, `validator`, `admin`, dan `preview` menggunakan middleware `auth` serta `EnsureUserHasRole` (`role:...`), sekaligus menyediakan *named routes* yang konsisten bagi Ziggy.
+- **Penjelasan Kode:**
+  - **Impor & Alias Controller:** Menggunakan alias eksplisit `AdminDictionaryController`, `AdminQuizController`, dan `LearnerQuizController` untuk mencegah tabrakan nama kelas antar namespace `Admin\*` dan `Learner\*`.
+  - **Rute Publik, Tamu, dan Logout:**
+    - `GET /` (`welcome`) menyajikan halaman pembuka publik via `WelcomeController@index`.
+    - Grup `middleware('guest')` membungkus `/login` dan `/register` (`GET` & `POST`) agar pengguna yang sudah login otomatis dialihkan ke beranda perannya.
+    - `POST /logout` dilindungi `middleware('auth')` untuk mengakhiri sesi dengan aman.
+  - **Grup `learner` (`middleware(['auth', 'role:learner'])`, prefix `/learner`, nama `learner.`):**
+    - Mencakup jalur belajar (`/`), pemutar pelajaran beserta penyelesaian aktivitas, penyimpanan jawaban, dan penyelesaian percobaan (`/lessons/{lesson}*`), kuis bagian (`/quizzes/{unit}` & `/submit`), kamus (`/kamus`), profil (`/profil`), serta `Route::redirect('/papan-skor', '/learner/profil')->name('leaderboard')` demi kompatibilitas tautan lama.
+  - **Grup `validator` (`middleware(['auth', 'role:validator'])`, prefix `/validator`, nama `validator.`):**
+    - Mencakup antrean validasi (`/`), detail tinjauan paket (`/reviews/{type}/{id}`), keputusan `approve` dan `request-changes` (`/reviews/{review}/*`), riwayat validasi (`/riwayat`), serta validasi kamus referensi (`/kamus` beserta `approve` dan `request-changes`).
+  - **Grup `admin` (`middleware(['auth', 'role:admin'])`, prefix `/admin`, nama `admin.`):**
+    - Mencakup dasbor (`/`), CRUD bagian dan pelajaran (`/units*`, `/lessons/{lesson}`), `LessonBuilder` (aktivitas, *reorder* via `PATCH`, materi, soal latihan, `submit-review`, `cancel-review`, `publish`), kelola kuis bagian (`/quizzes*`, `/quiz-questions*`), manajemen akun validator (`/validators*` termasuk `PATCH toggle-status`), dan kelola kamus mandiri (`/kamus*`).
+  - **Grup `preview` (`middleware(['auth', 'role:admin,validator'])`, prefix `/preview`, nama `preview.`):**
+    - Mengizinkan dua peran secara bersamaan (`admin` dan `validator`) untuk menjalankan simulasi jalur belajar, pelajaran, dan kuis secara *stateless* melalui `PreviewController`, sementara `learner` ditolak dengan HTTP `403`.
+
+#### 2. `tests/TestCase.php`
+
+- **Fungsi & Tujuan:** Menyediakan kelas induk abstrak bagi seluruh *Feature Test* PHPUnit/Pest agar setiap tes mewarisi utilitas HTTP, autentikasi, session, dan bootstrap aplikasi Laravel.
+- **Penjelasan Kode:**
+  - `abstract class TestCase extends BaseTestCase`: Mewarisi `Illuminate\Foundation\Testing\TestCase` tanpa modifikasi tambahan, karena konfigurasi *trait* seperti `RefreshDatabase` di proyek ini dikelola terpusat melalui `tests/Pest.php`.
+
+#### 3. `tests/Feature/ExampleTest.php`
+
+- **Fungsi & Tujuan:** Menjadi *smoke test* paling dasar untuk memastikan aplikasi dapat melakukan *boot* penuh dan merender halaman depan publik tanpa galat server.
+- **Penjelasan Kode:**
+  - `test_the_application_returns_a_successful_response()`: Mengirim permintaan `GET /` melalui `$this->get('/')` dan memverifikasi status respons HTTP `200` (`assertStatus(200)`), memastikan rute `welcome`, middleware web, dan render Inertia berjalan normal.
 
 ### Checkpoint Verifikasi
 
@@ -319,15 +341,35 @@ Setelah perintah di atas selesai, pastikan hak akses direktori `storage/` dan `b
 
 ### Bedah Kode Penting
 
-1. **Isolasi lingkungan `.env` produksi (`APP_ENV=production`, `APP_DEBUG=false`)**:
-   - Menyetel `APP_DEBUG=false` mencegah stack trace, nama tabel, atau variabel lingkungan tampil ke pengguna apabila terjadi galat runtime di server publik.
-   - `APP_URL` wajib memakai protokol `https://` yang sama dengan domain produksi agar cookie sesi dan tautan Ziggy konsisten.
-2. **Keamanan perintah migrasi dan seeder produksi**:
-   - Flag `--force` pada `php artisan migrate` diperlukan agar Laravel tidak meminta konfirmasi interaktif saat `APP_ENV=production`.
-   - `php artisan db:seed` cukup dijalankan satu kali saat instalasi pertama untuk membentuk akun awal `admin` dan `validator`, 5 bagian kurikulum dasar, dan 5 data master lencana. Segera ganti password bawaan akun `admin` dan `validator` setelah server produksi aktif.
-3. **Optimalisasi aset dan cache (`npm run build` dan `php artisan optimize`)**:
-   - Pada produksi, server tidak menjalankan `npm run dev` (Vite dev server), melainkan menyajikan aset statis hasil kompilasi `public/build/manifest.json` dan berkas CSS/JS yang di-hash.
-   - `php artisan optimize` meng-cache konfigurasi, rute, dan event agar waktu respons setiap kunjungan Inertia tetap cepat.
+#### 1. Perintah Persiapan Database Lokal dan Server Pengembangan (Bagian A)
+
+- **Fungsi & Tujuan:** Menyiapkan database MySQL lokal (Laragon) beserta data awal aplikasi, membangun aset frontend, dan menjalankan server pengembangan lokal untuk uji coba klik nyata 3 peran di browser.
+- **Penjelasan Kode:**
+  - `php artisan migrate --seed`: Menjalankan seluruh berkas migrasi skema tabel di `database/migrations/` lalu langsung mengeksekusi `DatabaseSeeder` (membentuk akun bawaan `admin` & `validator`, 5 bagian kurikulum, 5 lencana master, serta konten Bagian 1 terbit).
+  - `npm run build`: Mengompilasi aset React (JSX) dan Tailwind CSS v4 ke `public/build/` agar dapat langsung disajikan oleh `php artisan serve` tanpa perlu Vite dev server (kecuali jika ingin *hot-reload* dengan `npm run dev`).
+  - `php artisan serve`: Menjalankan server HTTP bawaan PHP pada `http://127.0.0.1:8000` untuk verifikasi *end-to-end* di browser.
+
+#### 2. Konfigurasi Lingkungan Produksi (`.env`) (Bagian C)
+
+- **Fungsi & Tujuan:** Menyimpan kredensial dan parameter runtime khusus server produksi secara terpisah dari kode sumber agar `.env` tidak pernah masuk ke repositori Git.
+- **Penjelasan Kode:**
+  - `APP_NAME="Pasanku"`, `APP_ENV=production`, `APP_DEBUG=false`: Mengaktifkan mode produksi dan mematikan tampilan *stack trace* agar detail query SQL, nama tabel, atau rahasia lingkungan tidak bocor ke pengguna saat terjadi error.
+  - `APP_KEY=base64:...`: Kunci enkripsi aplikasi untuk cookie, sesi, dan payload terenkripsi; harus unik di server produksi.
+  - `APP_URL=https://domain-pasanku-anda.com`: Wajib menggunakan protokol `https://` yang sama dengan domain publik agar cookie sesi dan generator URL Ziggy konsisten.
+  - `DB_CONNECTION=mysql`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`: Kredensial koneksi MySQL 8.0+ khusus database produksi dengan kata sandi kuat.
+  - `SESSION_DRIVER=database`: Menyimpan sesi pengguna di tabel `sessions` database sehingga konsisten dengan migrasi Laravel dan aman saat aplikasi diskalakan.
+
+#### 3. Urutan Perintah Deployment Produksi (Bagian C)
+
+- **Fungsi & Tujuan:** Menstandardisasi proses rilis dari repositori GitHub ke server produksi (**VPS Nginx + PHP-FPM**, **Shared Hosting**, atau **Laravel Cloud**) agar deterministik, aman, dan berkinerja optimal.
+- **Penjelasan Kode:**
+  - `git pull origin main`: Mengambil commit rilis terbaru dari cabang `main`.
+  - `composer install --no-dev --optimize-autoloader`: Menginstal dependensi PHP produksi saja (tanpa Pest/Faker/dev tools) serta membangun *classmap autoloader* yang dioptimalkan.
+  - `npm ci && npm run build`: Menginstal dependensi Node secara bersih dan deterministik mengikuti `package-lock.json`, lalu membangun aset statis produksi (`public/build/manifest.json` dan berkas JS/CSS ter-hash) sehingga server produksi tidak menjalankan `npm run dev`.
+  - `php artisan migrate --force`: Menjalankan migrasi database secara non-interaktif; flag `--force` wajib di `APP_ENV=production` agar proses deployment tidak terhenti menunggu konfirmasi manual.
+  - `php artisan db:seed`: Dijalankan **hanya satu kali** saat instalasi pertama untuk membuat akun awal `admin` dan `validator`, kurikulum awal, serta 5 lencana master (segera ganti password bawaan setelah aktif).
+  - `php artisan storage:link`: Membuat *symbolic link* dari `public/storage` ke `storage/app/public` agar berkas publik dapat diakses web server.
+  - `php artisan optimize`: Meng-cache konfigurasi, rute, dan view Laravel agar setiap kunjungan Inertia memiliki latensi minimal, yang kemudian dilengkapi pengaturan hak akses tulis pada `storage/` dan `bootstrap/cache/` serta sertifikat SSL (HTTPS).
 
 ### Checkpoint Verifikasi
 
