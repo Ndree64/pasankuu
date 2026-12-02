@@ -6,22 +6,115 @@ Pada modul ini, kita membangun seluruh ruang kerja Admin untuk mengelola kurikul
 
 ---
 
-## Task 8.1: Membangun `ContentValidationService` dan `SaveQuestionRequest`
+## Task 8.1: Fondasi Kebijakan Akses Admin, Layanan Validasi Konten, Request Soal, dan Editor Soal (`QuestionEditor`)
 
 ### Tujuan dan Konsep
 
-Panel Admin tidak boleh membiarkan konten yang sedang ditinjau Validator berubah di tengah jalan, dan tidak boleh membiarkan konten `published` berubah diam-diam tanpa melalui siklus tinjauan ulang. Untuk menegakkan alur status `draft` ke `pending_review`, lalu ke `approved` atau `changes_requested`, hingga `published`, seluruh aturan transisi status dipusatkan di `ContentValidationService`.
+Panel Admin tidak boleh membiarkan pengguna non-Admin mengakses rute pengelolaan kurikulum atau mengubah konten yang sedang ditinjau Validator, dan tidak boleh membiarkan konten `published` berubah diam-diam tanpa melalui siklus tinjauan ulang. Untuk menjaga batas akses di server, tiga *Policy* (`LessonPolicy`, `QuizPolicy`, dan `ValidatorPolicy`) memastikan hanya pengguna berstatus aktif dengan peran `Admin` yang dapat mengelola konten dan akun Validator, sementara `Admin` dan `Validator` aktif diizinkan membuka Mode Pratinjau. Untuk menegakkan alur status `draft` ke `pending_review`, lalu ke `approved` atau `changes_requested`, hingga `published`, seluruh aturan transisi status dipusatkan di `ContentValidationService`.
 
-Di sisi input soal, aplikasi mendukung empat jenis soal terstruktur (`multiple_choice`, `word_order`, `matching`, dan `fill_blank`). `SaveQuestionRequest` memvalidasi struktur JSON `question_data` dan `answer_key` sesuai jenis soal yang dipilih, termasuk konsistensi ID pilihan, keunikan serta validitas `correct_order` pada soal susun kata, jumlah pasangan kiri dan kanan pada soal menjodohkan, keberadaan penanda `___` pada soal rumpang, serta kepemilikan `primary_lesson_id` pada soal kuis bagian.
+Di sisi input soal, aplikasi mendukung empat jenis soal terstruktur (`multiple_choice`, `word_order`, `matching`, dan `fill_blank`). `SaveQuestionRequest` memvalidasi struktur JSON `question_data` dan `answer_key` sesuai jenis soal yang dipilih, termasuk konsistensi ID pilihan, keunikan serta validitas `correct_order` pada soal susun kata, jumlah pasangan kiri dan kanan pada soal menjodohkan, keberadaan penanda `___` pada soal rumpang, serta kepemilikan `primary_lesson_id` pada soal kuis bagian. Di sisi antarmuka, komponen `QuestionEditor.jsx` menyediakan formulir dinamis terpadu untuk membuat dan menyunting keempat jenis soal tersebut baik di `LessonBuilder` maupun `Quizzes`.
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Services/ContentValidationService.php` (baru)
-- `app/Http/Requests/Admin/SaveQuestionRequest.php` (baru)
+- `app/Policies/LessonPolicy.php` `[BARU]`
+- `app/Policies/QuizPolicy.php` `[BARU]`
+- `app/Policies/ValidatorPolicy.php` `[BARU]`
+- `app/Services/ContentValidationService.php` `[BARU]`
+- `app/Http/Requests/Admin/SaveQuestionRequest.php` `[BARU]`
+- `resources/js/Components/Admin/QuestionEditor.jsx` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
-Buat berkas `app/Services/ContentValidationService.php` dengan isi lengkap berikut:
+Buat berkas `app/Policies/LessonPolicy.php` dengan isi lengkap berikut:
+
+```php
+<?php
+
+namespace App\Policies;
+
+use App\Enums\UserRole;
+use App\Models\User;
+
+class LessonPolicy
+{
+    public function manage(User $user): bool
+    {
+        return $user->profile?->is_active && $user->profile->role === UserRole::Admin;
+    }
+
+    public function preview(User $user): bool
+    {
+        return $user->profile?->is_active
+            && in_array($user->profile->role, [UserRole::Admin, UserRole::Validator], true);
+    }
+}
+```
+
+**Penjelasan Kode — `app/Policies/LessonPolicy.php`**
+- **Fungsi & Tujuan:** Kebijakan otorisasi Laravel (*Policy*) untuk mengatur hak pengelolaan pelajaran di Panel Admin dan hak akses pratinjau pelajaran tanpa menyimpan progres.
+- **Penjelasan Kode:**
+  - `manage(User $user)`: Memastikan pengguna memiliki profil aktif (`$user->profile?->is_active`) dan berperan `UserRole::Admin` sebelum diizinkan mengelola pelajaran.
+  - `preview(User $user)`: Mengizinkan pengguna aktif dengan peran `UserRole::Admin` atau `UserRole::Validator` untuk membuka Mode Pratinjau pelajaran (`/preview`).
+- **Breakdown Query & Transaksi:** Mengakses relasi `$user->profile` untuk membaca atribut `is_active` dan `role` pada pemeriksaan otorisasi di server (tanpa transaksi tulis).
+
+Selanjutnya, buat berkas `app/Policies/QuizPolicy.php` dengan isi lengkap berikut:
+
+```php
+<?php
+
+namespace App\Policies;
+
+use App\Enums\UserRole;
+use App\Models\User;
+
+class QuizPolicy
+{
+    public function manage(User $user): bool
+    {
+        return $user->profile?->is_active && $user->profile->role === UserRole::Admin;
+    }
+
+    public function preview(User $user): bool
+    {
+        return $user->profile?->is_active
+            && in_array($user->profile->role, [UserRole::Admin, UserRole::Validator], true);
+    }
+}
+```
+
+**Penjelasan Kode — `app/Policies/QuizPolicy.php`**
+- **Fungsi & Tujuan:** Kebijakan otorisasi Laravel untuk mengatur hak pengelolaan Kuis Bagian oleh Admin serta hak simulasi pratinjau kuis oleh Admin dan Validator.
+- **Penjelasan Kode:**
+  - `manage(User $user)`: Mengembalikan `true` hanya jika `$user->profile?->is_active` bernilai benar dan peran profil adalah `UserRole::Admin`.
+  - `preview(User $user)`: Mengizinkan peran `UserRole::Admin` dan `UserRole::Validator` yang aktif untuk mengakses Mode Pratinjau Kuis Bagian.
+- **Breakdown Query & Transaksi:** Membaca relasi `$user->profile` untuk mengevaluasi `is_active` dan `role` pada sisi server (tanpa operasi tulis).
+
+Selanjutnya, buat berkas `app/Policies/ValidatorPolicy.php` dengan isi lengkap berikut:
+
+```php
+<?php
+
+namespace App\Policies;
+
+use App\Enums\UserRole;
+use App\Models\User;
+
+class ValidatorPolicy
+{
+    public function manage(User $user): bool
+    {
+        return $user->profile?->is_active && $user->profile->role === UserRole::Admin;
+    }
+}
+```
+
+**Penjelasan Kode — `app/Policies/ValidatorPolicy.php`**
+- **Fungsi & Tujuan:** Kebijakan otorisasi Laravel untuk membatasi pengelolaan akun Validator (pembuatan akun dan pengaktifan/penonaktifan status) hanya bagi Admin aktif.
+- **Penjelasan Kode:**
+  - `manage(User $user)`: Memastikan `$user->profile?->is_active` bernilai benar dan `$user->profile->role === UserRole::Admin` sebelum mengizinkan mutasi akun Validator.
+- **Breakdown Query & Transaksi:** Membaca relasi `$user->profile` untuk memverifikasi status aktif dan peran Admin (tanpa operasi tulis).
+
+Selanjutnya, buat berkas `app/Services/ContentValidationService.php` dengan isi lengkap berikut:
 
 ```php
 <?php
@@ -234,6 +327,26 @@ class ContentValidationService
     }
 }
 ```
+
+**Penjelasan Kode — `app/Services/ContentValidationService.php`**
+- **Fungsi & Tujuan:** Pusat logika domain untuk siklus hidup validasi konten (`Lesson` dan `UnitQuiz`) di Panel Admin dan Validator PASANKU. Service ini memastikan aturan transisi status (`draft -> pending_review -> approved / changes_requested -> published`), penguncian edit saat ditinjau, kenaikan versi otomatis saat konten terbit diubah, validasi prasyarat kuis bagian, serta sinkronisasi status kosakata pelajaran berjalan konsisten di server.
+- **Penjelasan Kode:**
+  - `ensureEditable(Lesson|UnitQuiz $model)`: Mengecek apakah `$model->status === ContentStatus::PendingReview`. Jika ya, langsung melempar `ValidationException` pada kunci `'status'` sehingga segala percobaan sunting saat antrean tinjauan ditolak keras di server.
+  - `bumpVersionIfPublished(Lesson|UnitQuiz $model)`: Jika status konten bukan `ContentStatus::Published`, method langsung berhenti (*early return*). Jika berstatus `Published`, `content_version` dinaikkan sebesar `1` dan `status` dikembalikan ke `ContentStatus::Draft` agar revisi konten terbit wajib melewati tinjauan Validator ulang.
+  - `prepareForEdit(Lesson|UnitQuiz $model)`: Helper komposit yang dipanggil di awal setiap aksi mutasi pada controller Admin; menjalankan `ensureEditable()` terlebih dahulu lalu `bumpVersionIfPublished()`.
+  - `submitForReview(Lesson|UnitQuiz $model, Profile $admin)`: Menolak pengajuan ganda jika status sudah `PendingReview`. Khusus untuk `UnitQuiz`, memvalidasi bahwa jumlah soal berada di rentang 15–20 soal dan setiap soal memiliki `primaryLesson` yang valid serta berada pada `unit_id` yang sama dengan kuis. Jika lolos, status model diubah ke `PendingReview`, kosakata pelajaran disinkronkan (bila `Lesson`), dan baris riwayat baru dibuat pada tabel `content_reviews` dengan `ReviewStatus::Pending`, `content_version`, `submitted_by`, dan `submitted_at`.
+  - `cancelReview(Lesson|UnitQuiz $model)`: Hanya mengizinkan pembatalan bila status konten `PendingReview`. Mengembalikan status konten ke `Draft`, memperbarui entri `ContentReview` berstatus `Pending` menjadi `ReviewStatus::ChangesRequested` dengan catatan pembatalan otomatis, serta mengembalikan kosakata pelajaran yang tadinya `PendingReview` ke `Draft`.
+  - `approve(ContentReview $review, Profile $validator, ?string $note = null)`: Memastikan `$review->status === ReviewStatus::Pending`. Menandai review sebagai `ReviewStatus::Approved` dengan `reviewed_by`, `review_note` (opsional), dan `reviewed_at`, mengubah status target (`$review->lesson ?? $review->quiz`) menjadi `ContentStatus::Approved`, serta menyinkronkan kosakata pelajaran ke `Approved`.
+  - `requestChanges(ContentReview $review, Profile $validator, string $note)`: Memvalidasi `$review->status === ReviewStatus::Pending` dan mewajibkan `trim($note) !== ''`. Menandai review dan konten target menjadi `ChangesRequested`, serta mengembalikan kosakata pelajaran berstatus `PendingReview` ke `ChangesRequested`.
+  - `publish(Lesson|UnitQuiz $model)`: Menegakkan aturan bahwa hanya konten berstatus `ContentStatus::Approved` yang boleh diterbitkan (`ContentStatus::Published`). Bila `Lesson`, memanggil `syncLessonVocabulariesStatus()` ke `Approved` agar kosakata yang terkait dipastikan konsisten.
+  - `syncLessonVocabulariesStatus(Lesson $lesson, ContentStatus $targetStatus, ?ContentStatus $onlyFrom = null)`: Method privat untuk menyelaraskan `validation_status` kosakata pada setiap aktivitas materi milik pelajaran. Menggunakan parameter opsional `$onlyFrom` agar transisi mundur hanya menyentuh kosakata dengan status tertentu, serta menjaga kosakata yang sudah `Approved` agar tidak diturunkan statusnya secara tidak sengaja.
+- **Breakdown Query & Transaksi:**
+  - `bumpVersionIfPublished()`: Membungkus `$model->update(['content_version' => ..., 'status' => ContentStatus::Draft])` di dalam `DB::transaction()` agar kenaikan versi dan perubahan status berlangsung atomik.
+  - `submitForReview()`: Untuk `UnitQuiz`, mengeksekusi query eager-loading terbatas `$model->questions()->with('primaryLesson:id,unit_id')->get()` untuk menghitung total soal dan memeriksa kesamaan `unit_id` tanpa N+1 query. Kemudian di dalam `DB::transaction()`, menjalankan `UPDATE` status model, sinkronisasi kosakata (jika `Lesson`), dan `ContentReview::create(...)` secara atomik sehingga tidak ada status `pending_review` tanpa rekaman antrean tinjauan.
+  - `cancelReview()`: Di dalam `DB::transaction()`, menjalankan `UPDATE` status model menjadi `Draft`, query mass-update `ContentReview::where($column, $model->id)->where('status', ReviewStatus::Pending)->update(...)`, dan pembaruan status kosakata terkait.
+  - `approve()` dan `requestChanges()`: Keduanya memakai `DB::transaction()` untuk memperbarui baris `content_reviews`, mengubah status `lesson` atau `quiz` target, dan menyinkronkan `vocabularies` dalam satu transaksi tunggal.
+  - `publish()`: Membungkus `UPDATE` status ke `Published` dan sinkronisasi kosakata di dalam `DB::transaction()`.
+  - `syncLessonVocabulariesStatus()`: Memanggil `$lesson->loadMissing('activities.material.vocabularies')` untuk menghindari query berulang jika relasi sudah dimuat, lalu mengeksekusi `$vocab->update(...)` hanya pada kosakata yang memenuhi kondisi filter `$onlyFrom` dan perlindungan status `Approved`.
 
 Selanjutnya, buat berkas `app/Http/Requests/Admin/SaveQuestionRequest.php` dengan isi lengkap berikut:
 
@@ -472,30 +585,8 @@ class SaveQuestionRequest extends FormRequest
 }
 ```
 
-### Bedah Kode Penting
-
-#### 1. `app/Services/ContentValidationService.php`
-- **Fungsi & Tujuan:** Pusat logika domain untuk siklus hidup validasi konten (`Lesson` dan `UnitQuiz`) di Panel Admin dan Validator PASANKU. Service ini memastikan aturan transisi status (`draft -> pending_review -> approved / changes_requested -> published`), penguncian edit saat ditinjau, kenaikan versi otomatis saat konten terbit diubah, validasi prasyarat kuis bagian, serta sinkronisasi status kosakata pelajaran berjalan konsisten di server.
-- **Penjelasan Kode:**
-  - `ensureEditable(Lesson|UnitQuiz $model)`: Mengecek apakah `$model->status === ContentStatus::PendingReview`. Jika ya, langsung melempar `ValidationException` pada kunci `'status'` sehingga segala percobaan sunting saat antrean tinjauan ditolak keras di server.
-  - `bumpVersionIfPublished(Lesson|UnitQuiz $model)`: Jika status konten bukan `ContentStatus::Published`, method langsung berhenti (*early return*). Jika berstatus `Published`, `content_version` dinaikkan sebesar `1` dan `status` dikembalikan ke `ContentStatus::Draft` agar revisi konten terbit wajib melewati tinjauan Validator ulang.
-  - `prepareForEdit(Lesson|UnitQuiz $model)`: Helper komposit yang dipanggil di awal setiap aksi mutasi pada controller Admin; menjalankan `ensureEditable()` terlebih dahulu lalu `bumpVersionIfPublished()`.
-  - `submitForReview(Lesson|UnitQuiz $model, Profile $admin)`: Menolak pengajuan ganda jika status sudah `PendingReview`. Khusus untuk `UnitQuiz`, memvalidasi bahwa jumlah soal berada di rentang 15–20 soal dan setiap soal memiliki `primaryLesson` yang valid serta berada pada `unit_id` yang sama dengan kuis. Jika lolos, status model diubah ke `PendingReview`, kosakata pelajaran disinkronkan (bila `Lesson`), dan baris riwayat baru dibuat pada tabel `content_reviews` dengan `ReviewStatus::Pending`, `content_version`, `submitted_by`, dan `submitted_at`.
-  - `cancelReview(Lesson|UnitQuiz $model)`: Hanya mengizinkan pembatalan bila status konten `PendingReview`. Mengembalikan status konten ke `Draft`, memperbarui entri `ContentReview` berstatus `Pending` menjadi `ReviewStatus::ChangesRequested` dengan catatan pembatalan otomatis, serta mengembalikan kosakata pelajaran yang tadinya `PendingReview` ke `Draft`.
-  - `approve(ContentReview $review, Profile $validator, ?string $note = null)`: Memastikan `$review->status === ReviewStatus::Pending`. Menandai review sebagai `ReviewStatus::Approved` dengan `reviewed_by`, `review_note` (opsional), dan `reviewed_at`, mengubah status target (`$review->lesson ?? $review->quiz`) menjadi `ContentStatus::Approved`, serta menyinkronkan kosakata pelajaran ke `Approved`.
-  - `requestChanges(ContentReview $review, Profile $validator, string $note)`: Memvalidasi `$review->status === ReviewStatus::Pending` dan mewajibkan `trim($note) !== ''`. Menandai review dan konten target menjadi `ChangesRequested`, serta mengembalikan kosakata pelajaran berstatus `PendingReview` ke `ChangesRequested`.
-  - `publish(Lesson|UnitQuiz $model)`: Menegakkan aturan bahwa hanya konten berstatus `ContentStatus::Approved` yang boleh diterbitkan (`ContentStatus::Published`). Bila `Lesson`, memanggil `syncLessonVocabulariesStatus()` ke `Approved` agar kosakata yang terkait dipastikan konsisten.
-  - `syncLessonVocabulariesStatus(Lesson $lesson, ContentStatus $targetStatus, ?ContentStatus $onlyFrom = null)`: Method privat untuk menyelaraskan `validation_status` kosakata pada setiap aktivitas materi milik pelajaran. Menggunakan parameter opsional `$onlyFrom` agar transisi mundur hanya menyentuh kosakata dengan status tertentu, serta menjaga kosakata yang sudah `Approved` agar tidak diturunkan statusnya secara tidak sengaja.
-- **Breakdown Query & Transaksi:**
-  - `bumpVersionIfPublished()`: Membungkus `$model->update(['content_version' => ..., 'status' => ContentStatus::Draft])` di dalam `DB::transaction()` agar kenaikan versi dan perubahan status berlangsung atomik.
-  - `submitForReview()`: Untuk `UnitQuiz`, mengeksekusi query eager-loading terbatas `$model->questions()->with('primaryLesson:id,unit_id')->get()` untuk menghitung total soal dan memeriksa kesamaan `unit_id` tanpa N+1 query. Kemudian di dalam `DB::transaction()`, menjalankan `UPDATE` status model, sinkronisasi kosakata (jika `Lesson`), dan `ContentReview::create(...)` secara atomik sehingga tidak ada status `pending_review` tanpa rekaman antrean tinjauan.
-  - `cancelReview()`: Di dalam `DB::transaction()`, menjalankan `UPDATE` status model menjadi `Draft`, query mass-update `ContentReview::where($column, $model->id)->where('status', ReviewStatus::Pending)->update(...)`, dan pembaruan status kosakata terkait.
-  - `approve()` dan `requestChanges()`: Keduanya memakai `DB::transaction()` untuk memperbarui baris `content_reviews`, mengubah status `lesson` atau `quiz` target, dan menyinkronkan `vocabularies` dalam satu transaksi tunggal.
-  - `publish()`: Membungkus `UPDATE` status ke `Published` dan sinkronisasi kosakata di dalam `DB::transaction()`.
-  - `syncLessonVocabulariesStatus()`: Memanggil `$lesson->loadMissing('activities.material.vocabularies')` untuk menghindari query berulang jika relasi sudah dimuat, lalu mengeksekusi `$vocab->update(...)` hanya pada kosakata yang memenuhi kondisi filter `$onlyFrom` dan perlindungan status `Approved`.
-
-#### 2. `app/Http/Requests/Admin/SaveQuestionRequest.php`
-- **Fungsi & Tujuan:** `FormRequest` terpusat untuk memvalidasi payload pembuatan dan pembaruan soal latihan pelajaran (`LessonQuestion`) maupun soal kuis bagian (`QuizQuestion`) across 4 jenis soal terstruktur (`multiple_choice`, `word_order`, `matching`, `fill_blank`).
+**Penjelasan Kode — `app/Http/Requests/Admin/SaveQuestionRequest.php`**
+- **Fungsi & Tujuan:** `FormRequest` terpusat untuk memvalidasi payload pembuatan dan pembaruan soal latihan pelajaran (`LessonQuestion`) maupun soal kuis bagian (`QuizQuestion`) lintas 4 jenis soal terstruktur (`multiple_choice`, `word_order`, `matching`, `fill_blank`).
 - **Penjelasan Kode:**
   - `authorize()`: Mengembalikan `true` karena otorisasi peran Admin sudah dijaga oleh middleware `role:admin` pada grup rute.
   - `rules()`: Menetapkan aturan dasar (`question_type` sesuai enum `QuestionType`, `question_text`, `question_data`, `answer_key`, `explanation` opsional, `points` 1–100). Jika `resolveQuizUnitId()` mengembalikan UUID unit (artinya request ditujukan untuk soal kuis), aturan `primary_lesson_id` (`required`, `uuid`, dan `Rule::exists` pada unit terkait) otomatis ditambahkan. Selanjutnya aturan struktur JSON dipecah kondisional per `QuestionType`:
@@ -513,13 +604,758 @@ class SaveQuestionRequest extends FormRequest
   - Pada `rules()`, saat `resolveQuizUnitId()` tidak bernilai `null`, `Rule::exists('lessons', 'id')->where(fn ($q) => $q->where('unit_id', $unitId))` mengeksekusi query `SELECT EXISTS` ke tabel `lessons` dengan filter ganda (`id` dan `unit_id`) untuk menjamin `primary_lesson_id` tidak berasal dari unit lain.
   - Pada `resolveQuizUnitId()`, akses `$question->quiz?->unit_id` saat pembaruan soal kuis akan memuat relasi `quiz` milik `QuizQuestion` bila belum ter-load. Tidak ada transaksi tulis pada `FormRequest` ini.
 
+Selanjutnya, buat berkas `resources/js/Components/Admin/QuestionEditor.jsx` dengan isi lengkap berikut:
+
+```jsx
+import React, { useState } from 'react';
+import { Plus, Trash2, AlertCircle, RotateCcw, X } from 'lucide-react';
+import TactileButton from '../UI/TactileButton';
+
+const QUESTION_TYPES = [
+    { value: 'multiple_choice', label: 'Pilihan Ganda (Bahasa Pasan dan Indonesia)' },
+    { value: 'word_order', label: 'Susun Kata' },
+    { value: 'matching', label: 'Mencocokkan Pasangan' },
+    { value: 'fill_blank', label: 'Melengkapi Ungkapan / Kalimat Rumpang' },
+];
+
+const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+function nextNumericSuffix(items, prefix) {
+    const maxNum = items.reduce((max, item) => {
+        const match = String(item.id || '').match(new RegExp(`^${prefix}(\\d+)$`));
+        const num = match ? Number(match[1]) : 0;
+        return Math.max(max, num);
+    }, 0);
+
+    return maxNum + 1;
+}
+
+function buildInitialState(initialQuestion, unitLessons) {
+    const qType = initialQuestion?.question_type || 'multiple_choice';
+    const qData = initialQuestion?.question_data || {};
+    const aKey = initialQuestion?.answer_key || {};
+
+    return {
+        primary_lesson_id: initialQuestion?.primary_lesson_id || unitLessons?.[0]?.id || '',
+        question_type: qType,
+        question_text: initialQuestion?.question_text || '',
+        explanation: initialQuestion?.explanation || '',
+        points: initialQuestion?.points ?? 10,
+        options: qData.options || [
+            { id: 'A', label: '' },
+            { id: 'B', label: '' },
+            { id: 'C', label: '' },
+            { id: 'D', label: '' },
+        ],
+        correct_option: aKey.correct_option || 'A',
+        words: qData.words || [
+            { id: 'W1', text: '' },
+            { id: 'W2', text: '' },
+            { id: 'W3', text: '' },
+        ],
+        correct_order: aKey.correct_order || [],
+        left_items: qData.left_items || [
+            { id: 'L1', text: '' },
+            { id: 'L2', text: '' },
+            { id: 'L3', text: '' },
+        ],
+        right_items: qData.right_items || [
+            { id: 'R1', text: '' },
+            { id: 'R2', text: '' },
+            { id: 'R3', text: '' },
+        ],
+        pairs: aKey.pairs || { L1: 'R1', L2: 'R2', L3: 'R3' },
+        template: qData.template ?? (initialQuestion ? '___' : ''),
+        choices: qData.choices || [
+            { id: 'A', label: '' },
+            { id: 'B', label: '' },
+            { id: 'C', label: '' },
+        ],
+        correct_choice: aKey.correct_choice || 'A',
+    };
+}
+
+function collectErrorMessages(errors) {
+    if (!errors || typeof errors !== 'object') {
+        return [];
+    }
+
+    return Object.entries(errors)
+        .filter(([key, val]) => Boolean(val) && (
+            key === 'question_type' ||
+            key === 'question_text' ||
+            key === 'points' ||
+            key === 'primary_lesson_id' ||
+            key.startsWith('question_data') ||
+            key.startsWith('answer_key')
+        ))
+        .map(([, val]) => val);
+}
+
+export default function QuestionEditor({
+    initialQuestion = null,
+    unitLessons = null,
+    disabled = false,
+    processing = false,
+    errors = {},
+    onSubmit,
+    onCancel = null,
+    submitLabel = 'Simpan Soal',
+}) {
+    const [form, setForm] = useState(() => buildInitialState(initialQuestion, unitLessons));
+    const errorMessages = collectErrorMessages(errors);
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+
+        let question_data = {};
+        let answer_key = {};
+
+        if (form.question_type === 'multiple_choice') {
+            question_data = { options: form.options };
+            answer_key = { correct_option: form.correct_option };
+        } else if (form.question_type === 'word_order') {
+            question_data = { words: form.words };
+            answer_key = { correct_order: form.correct_order };
+        } else if (form.question_type === 'matching') {
+            question_data = {
+                left_items: form.left_items,
+                right_items: form.right_items,
+            };
+            answer_key = { pairs: form.pairs };
+        } else {
+            question_data = {
+                template: form.template,
+                choices: form.choices,
+            };
+            answer_key = { correct_choice: form.correct_choice };
+        }
+
+        const payload = {
+            question_type: form.question_type,
+            question_text: form.question_text,
+            question_data,
+            answer_key,
+            explanation: form.explanation,
+            points: Number(form.points),
+        };
+
+        if (unitLessons) {
+            payload.primary_lesson_id = form.primary_lesson_id;
+        }
+
+        onSubmit(payload);
+    };
+
+    const addOptionItem = (listKey, correctKey) => {
+        const current = form[listKey];
+        if (current.length >= 6) return;
+        const nextLetter = OPTION_LETTERS[current.length];
+        setForm({
+            ...form,
+            [listKey]: [...current, { id: nextLetter, label: '' }],
+        });
+    };
+
+    const removeOptionItem = (listKey, correctKey, index) => {
+        const current = form[listKey];
+        if (current.length <= 2) return;
+        const removedId = current[index].id;
+        const reindexed = current
+            .filter((_, i) => i !== index)
+            .map((item, idx) => ({ ...item, id: OPTION_LETTERS[idx] }));
+
+        let nextCorrect = form[correctKey];
+        if (nextCorrect === removedId || !reindexed.some((item) => item.id === nextCorrect)) {
+            nextCorrect = reindexed[0].id;
+        } else {
+            const oldIndex = current.findIndex((item) => item.id === nextCorrect);
+            const mappedIndex = oldIndex > index ? oldIndex - 1 : oldIndex;
+            nextCorrect = reindexed[mappedIndex]?.id || reindexed[0].id;
+        }
+
+        setForm({
+            ...form,
+            [listKey]: reindexed,
+            [correctKey]: nextCorrect,
+        });
+    };
+
+    const addMatchingPair = () => {
+        if (form.left_items.length >= 8) return;
+        const nextLeftNum = nextNumericSuffix(form.left_items, 'L');
+        const nextRightNum = nextNumericSuffix(form.right_items, 'R');
+        const leftId = `L${nextLeftNum}`;
+        const rightId = `R${nextRightNum}`;
+        setForm({
+            ...form,
+            left_items: [...form.left_items, { id: leftId, text: '' }],
+            right_items: [...form.right_items, { id: rightId, text: '' }],
+            pairs: { ...form.pairs, [leftId]: rightId },
+        });
+    };
+
+    const removeMatchingPair = (index) => {
+        if (form.left_items.length <= 2) return;
+        const removedLeftId = form.left_items[index].id;
+        const removedRightId = form.right_items[index]?.id;
+        const nextLeft = form.left_items.filter((_, i) => i !== index);
+        const nextRight = form.right_items.filter((_, i) => i !== index);
+
+        const nextPairs = { ...form.pairs };
+        delete nextPairs[removedLeftId];
+
+        const validRightIds = new Set(nextRight.map((r) => r.id));
+        const usedRightIds = new Set(
+            Object.values(nextPairs).filter((rId) => rId !== removedRightId && validRightIds.has(rId))
+        );
+
+        nextLeft.forEach((leftItem) => {
+            const currentRight = nextPairs[leftItem.id];
+            if (!currentRight || currentRight === removedRightId || !validRightIds.has(currentRight)) {
+                const fallbackRight = nextRight.find((r) => !usedRightIds.has(r.id))?.id || nextRight[0]?.id;
+                if (fallbackRight) {
+                    nextPairs[leftItem.id] = fallbackRight;
+                    usedRightIds.add(fallbackRight);
+                }
+            }
+        });
+
+        setForm({
+            ...form,
+            left_items: nextLeft,
+            right_items: nextRight,
+            pairs: nextPairs,
+        });
+    };
+
+    const addWordBlock = () => {
+        if (form.words.length >= 12) return;
+        const nextWordId = `W${nextNumericSuffix(form.words, 'W')}`;
+        setForm({
+            ...form,
+            words: [...form.words, { id: nextWordId, text: '' }],
+        });
+    };
+
+    const removeWordBlock = (index) => {
+        if (form.words.length <= 2) return;
+        const removedId = form.words[index].id;
+        setForm({
+            ...form,
+            words: form.words.filter((_, i) => i !== index),
+            correct_order: form.correct_order.filter((id) => id !== removedId),
+        });
+    };
+
+    const wordMap = Object.fromEntries(form.words.map((w) => [w.id, w]));
+
+    const templateParts = (form.template || '').split('___');
+
+    return (
+        <form onSubmit={handleSubmit} className="space-y-4 bg-surface-soft border border-border-subtle rounded-[16px] p-4 sm:p-5">
+            {errorMessages.length > 0 && (
+                <div role="alert" className="p-3 rounded-[12px] bg-brand-tint border border-brand text-xs font-semibold text-brand space-y-1">
+                    {errorMessages.map((msg, idx) => (
+                        <div key={idx} className="flex items-start gap-2">
+                            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>{msg}</span>
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            {unitLessons && (
+                <div>
+                    <label htmlFor="primary_lesson_id" className="block text-sm font-semibold text-ink mb-1">
+                        Pelajaran Sumber Utama (untuk Rekomendasi Remedial)
+                    </label>
+                    <select
+                        id="primary_lesson_id"
+                        value={form.primary_lesson_id}
+                        disabled={disabled}
+                        onChange={(e) => setForm({ ...form, primary_lesson_id: e.target.value })}
+                        className="w-full h-12 px-3 rounded-[12px] border border-border-control bg-surface text-sm text-ink"
+                        required
+                    >
+                        {unitLessons.map((lesson) => (
+                            <option key={lesson.id} value={lesson.id}>
+                                Pelajaran {lesson.order_number}: {lesson.title}
+                            </option>
+                        ))}
+                    </select>
+                </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="sm:col-span-2">
+                    <label htmlFor="question_type" className="block text-sm font-semibold text-ink mb-1">
+                        Jenis Soal
+                    </label>
+                    <select
+                        id="question_type"
+                        value={form.question_type}
+                        disabled={disabled}
+                        onChange={(e) => setForm({ ...form, question_type: e.target.value })}
+                        className="w-full h-12 px-3 rounded-[12px] border border-border-control bg-surface text-sm text-ink"
+                    >
+                        {QUESTION_TYPES.map((t) => (
+                            <option key={t.value} value={t.value}>
+                                {t.label}
+                            </option>
+                        ))}
+                    </select>
+                </div>
+                <div>
+                    <label htmlFor="points" className="block text-sm font-semibold text-ink mb-1">
+                        Bobot Poin
+                    </label>
+                    <input
+                        id="points"
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={form.points}
+                        disabled={disabled}
+                        onChange={(e) => setForm({ ...form, points: e.target.value })}
+                        className="w-full h-12 px-3 rounded-[12px] border border-border-control bg-surface text-sm text-ink"
+                        required
+                    />
+                </div>
+            </div>
+
+            <div>
+                <label htmlFor="question_text" className="block text-sm font-semibold text-ink mb-1">
+                    Teks Pertanyaan
+                </label>
+                <textarea
+                    id="question_text"
+                    rows={2}
+                    value={form.question_text}
+                    disabled={disabled}
+                    onChange={(e) => setForm({ ...form, question_text: e.target.value })}
+                    placeholder="Tulis pertanyaan dengan jelas"
+                    className="w-full p-3 rounded-[12px] border border-border-control bg-surface text-sm text-ink"
+                    required
+                />
+            </div>
+
+            {form.question_type === 'multiple_choice' && (
+                <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-semibold text-ink">Opsi Jawaban & Kunci Benar (2 sampai 6 opsi)</p>
+                        <button
+                            type="button"
+                            disabled={disabled || form.options.length >= 6}
+                            onClick={() => addOptionItem('options', 'correct_option')}
+                            className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[12px] border border-border-control bg-surface text-xs font-bold text-ink disabled:opacity-40"
+                        >
+                            <Plus className="w-4 h-4" aria-hidden="true" />
+                            Tambah Opsi
+                        </button>
+                    </div>
+                    {form.options.map((opt, idx) => (
+                        <div key={opt.id} className="flex items-center gap-2">
+                            <input
+                                type="radio"
+                                name="correct_option"
+                                id={`opt_${opt.id}`}
+                                checked={form.correct_option === opt.id}
+                                disabled={disabled}
+                                onChange={() => setForm({ ...form, correct_option: opt.id })}
+                                className="w-4 h-4 accent-success shrink-0"
+                                aria-label={`Jadikan opsi ${opt.id} sebagai kunci benar`}
+                            />
+                            <span className="w-7 text-sm font-bold text-ink">{opt.id}.</span>
+                            <input
+                                type="text"
+                                value={opt.label}
+                                disabled={disabled}
+                                onChange={(e) => {
+                                    const next = [...form.options];
+                                    next[idx] = { ...opt, label: e.target.value };
+                                    setForm({ ...form, options: next });
+                                }}
+                                placeholder={`Teks opsi ${opt.id}`}
+                                className="flex-1 h-11 px-3 rounded-[12px] border border-border-control bg-surface text-sm text-ink"
+                                required
+                            />
+                            <button
+                                type="button"
+                                disabled={disabled || form.options.length <= 2}
+                                onClick={() => removeOptionItem('options', 'correct_option', idx)}
+                                aria-label={`Hapus opsi ${opt.id}`}
+                                className="inline-flex items-center justify-center min-w-11 min-h-11 text-brand disabled:opacity-40"
+                            >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            {form.question_type === 'word_order' && (
+                <div className="space-y-4">
+                    <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-semibold text-ink">
+                                Daftar Balok Kata (2 sampai 12 kata, boleh termasuk kata pengecoh)
+                            </p>
+                            <button
+                                type="button"
+                                disabled={disabled || form.words.length >= 12}
+                                onClick={addWordBlock}
+                                className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[12px] border border-border-control bg-surface text-xs font-bold text-ink disabled:opacity-40"
+                            >
+                                <Plus className="w-4 h-4" aria-hidden="true" />
+                                Tambah Balok Kata
+                            </button>
+                        </div>
+
+                        {form.words.map((word, idx) => (
+                            <div key={word.id} className="flex items-center gap-2">
+                                <span className="px-2.5 py-1 rounded-[8px] bg-surface border border-border-subtle text-xs font-bold text-ink shrink-0">
+                                    {word.id}
+                                </span>
+                                <input
+                                    type="text"
+                                    value={word.text}
+                                    disabled={disabled}
+                                    onChange={(e) => {
+                                        const next = [...form.words];
+                                        next[idx] = { ...word, text: e.target.value };
+                                        setForm({ ...form, words: next });
+                                    }}
+                                    placeholder={`Kata / potongan ungkapan (${word.id})`}
+                                    className="flex-1 h-11 px-3 rounded-[12px] border border-border-control bg-surface text-sm text-ink"
+                                    required
+                                />
+                                <button
+                                    type="button"
+                                    disabled={disabled || form.words.length <= 2}
+                                    onClick={() => removeWordBlock(idx)}
+                                    aria-label={`Hapus balok kata ${word.id}`}
+                                    className="inline-flex items-center justify-center min-w-11 min-h-11 text-brand disabled:opacity-40"
+                                >
+                                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                            </div>
+                        ))}
+                    </div>
+
+                    <div className="space-y-2.5 p-3.5 rounded-[12px] bg-surface border border-border-subtle">
+                        <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-semibold text-ink">
+                                Kunci Urutan Benar (klik balok di bawah sesuai urutan)
+                            </p>
+                            {form.correct_order.length > 0 && (
+                                <button
+                                    type="button"
+                                    disabled={disabled}
+                                    onClick={() => setForm({ ...form, correct_order: [] })}
+                                    className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[10px] border border-border-control bg-surface-soft text-xs font-bold text-ink-soft hover:text-ink"
+                                >
+                                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Atur Ulang Urutan
+                                </button>
+                            )}
+                        </div>
+
+                        <div className="min-h-[54px] p-2.5 rounded-[10px] border border-dashed border-border-control bg-surface-soft flex flex-wrap items-center gap-2">
+                            {form.correct_order.length === 0 ? (
+                                <span className="text-xs text-ink-soft">
+                                    Belum ada urutan terpilih. Pilih minimal 2 balok kata.
+                                </span>
+                            ) : (
+                                form.correct_order.map((wordId, idx) => {
+                                    const item = wordMap[wordId];
+                                    return (
+                                        <button
+                                            key={wordId}
+                                            type="button"
+                                            disabled={disabled}
+                                            onClick={() =>
+                                                setForm({
+                                                    ...form,
+                                                    correct_order: form.correct_order.filter((id) => id !== wordId),
+                                                })
+                                            }
+                                            className="inline-flex items-center gap-1.5 min-h-11 px-3 py-1.5 rounded-[10px] bg-success-tint border border-success text-xs font-bold text-ink"
+                                        >
+                                            <span>{idx + 1}.</span>
+                                            <span>{item?.text || wordId}</span>
+                                            <X className="w-3.5 h-3.5 text-success" aria-hidden="true" />
+                                        </button>
+                                    );
+                                })
+                            )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                            {form.words.map((word) => {
+                                const isPicked = form.correct_order.includes(word.id);
+                                return (
+                                    <button
+                                        key={word.id}
+                                        type="button"
+                                        disabled={disabled || isPicked}
+                                        onClick={() =>
+                                            setForm({
+                                                ...form,
+                                                correct_order: [...form.correct_order, word.id],
+                                            })
+                                        }
+                                        className={`min-h-11 px-3 py-1.5 rounded-[10px] border text-xs font-bold ${
+                                            isPicked
+                                                ? 'border-dashed border-border-control bg-surface-soft text-ink-soft opacity-45'
+                                                : 'border-border-control bg-surface text-ink hover:bg-surface-highlight'
+                                        }`}
+                                    >
+                                        {word.id}: {word.text || '(kosong)'}
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {form.correct_order.length < 2 ? (
+                            <p className="text-xs font-semibold text-brand">
+                                Pilih minimal 2 balok kata untuk menentukan kunci urutan yang benar.
+                            </p>
+                        ) : (
+                            <p className="text-xs text-ink-soft">
+                                Pratinjau kunci:{' '}
+                                <strong className="text-ink">
+                                    {form.correct_order.map((id) => wordMap[id]?.text || id).join(' ')}
+                                </strong>
+                            </p>
+                        )}
+                    </div>
+                </div>
+            )}
+
+            {form.question_type === 'matching' && (
+                <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-semibold text-ink">Pasangan Kiri, Kanan, & Kunci (2 sampai 8 pasangan)</p>
+                        <button
+                            type="button"
+                            disabled={disabled || form.left_items.length >= 8}
+                            onClick={addMatchingPair}
+                            className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[12px] border border-border-control bg-surface text-xs font-bold text-ink disabled:opacity-40"
+                        >
+                            <Plus className="w-4 h-4" aria-hidden="true" />
+                            Tambah Pasangan
+                        </button>
+                    </div>
+                    {form.left_items.map((left, idx) => {
+                        const rightItem = form.right_items[idx] || { id: `R${idx + 1}`, text: '' };
+                        return (
+                            <div key={left.id} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-surface p-2.5 rounded-[12px] border border-border-subtle">
+                                <div className="sm:col-span-4 flex items-center gap-1.5">
+                                    <span className="px-2 py-1 rounded-[8px] bg-surface-soft border border-border-subtle text-xs font-bold text-ink shrink-0">
+                                        {left.id}
+                                    </span>
+                                    <input
+                                        type="text"
+                                        value={left.text}
+                                        disabled={disabled}
+                                        onChange={(e) => {
+                                            const next = [...form.left_items];
+                                            next[idx] = { ...left, text: e.target.value };
+                                            setForm({ ...form, left_items: next });
+                                        }}
+                                        placeholder={`Kata kiri (${left.id})`}
+                                        className="w-full h-11 px-3 rounded-[10px] border border-border-control text-sm"
+                                        required
+                                    />
+                                </div>
+                                <div className="sm:col-span-4 flex items-center gap-1.5">
+                                    <span className="px-2 py-1 rounded-[8px] bg-surface-soft border border-border-subtle text-xs font-bold text-ink shrink-0">
+                                        {rightItem.id}
+                                    </span>
+                                    <input
+                                        type="text"
+                                        value={rightItem.text}
+                                        disabled={disabled}
+                                        onChange={(e) => {
+                                            const next = [...form.right_items];
+                                            next[idx] = { id: rightItem.id, text: e.target.value };
+                                            setForm({ ...form, right_items: next });
+                                        }}
+                                        placeholder={`Arti kanan (${rightItem.id})`}
+                                        className="w-full h-11 px-3 rounded-[10px] border border-border-control text-sm"
+                                        required
+                                    />
+                                </div>
+                                <select
+                                    value={form.pairs[left.id] || ''}
+                                    disabled={disabled}
+                                    onChange={(e) => setForm({ ...form, pairs: { ...form.pairs, [left.id]: e.target.value } })}
+                                    aria-label={`Pasangan benar untuk ${left.id}`}
+                                    className="sm:col-span-3 h-11 px-2 rounded-[10px] border border-border-control text-sm bg-success-tint text-ink font-semibold"
+                                >
+                                    {form.right_items.map((r) => (
+                                        <option key={r.id} value={r.id}>
+                                            Kunci: {r.id}{r.text ? ` (${r.text})` : ''}
+                                        </option>
+                                    ))}
+                                </select>
+                                <button
+                                    type="button"
+                                    disabled={disabled || form.left_items.length <= 2}
+                                    onClick={() => removeMatchingPair(idx)}
+                                    aria-label={`Hapus pasangan ${left.id}`}
+                                    className="sm:col-span-1 inline-flex items-center justify-center min-h-11 text-brand disabled:opacity-40"
+                                >
+                                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                            </div>
+                        );
+                    })}
+                </div>
+            )}
+
+            {form.question_type === 'fill_blank' && (
+                <div className="space-y-3">
+                    <div>
+                        <label htmlFor="template_text" className="block text-sm font-semibold text-ink mb-1">
+                            Kalimat Rumpang (wajib menyertakan <code className="px-1 rounded bg-surface">___</code> untuk bagian kosong)
+                        </label>
+                        <input
+                            id="template_text"
+                            type="text"
+                            value={form.template}
+                            disabled={disabled}
+                            placeholder="Contoh: ___ kabar?"
+                            onChange={(e) => setForm({ ...form, template: e.target.value })}
+                            className="w-full h-11 px-3 rounded-[12px] border border-border-control bg-surface text-sm"
+                            required
+                        />
+                        {form.template && !form.template.includes('___') ? (
+                            <p className="mt-1 text-xs font-semibold text-brand">
+                                Tambahkan tanda tiga garis bawah (___) di posisi kata yang harus dilengkapi Pelajar.
+                            </p>
+                        ) : form.template.includes('___') ? (
+                            <div className="mt-2 px-3 py-2 rounded-[10px] bg-surface border border-border-subtle text-xs text-ink">
+                                <span className="font-semibold text-ink-soft mr-1.5">Pratinjau:</span>
+                                {templateParts.map((part, idx) => (
+                                    <React.Fragment key={idx}>
+                                        <span>{part}</span>
+                                        {idx < templateParts.length - 1 && (
+                                            <span className="inline-block px-2 py-0.5 mx-1 rounded border border-dashed border-brand text-brand font-bold">
+                                                ......
+                                            </span>
+                                        )}
+                                    </React.Fragment>
+                                ))}
+                            </div>
+                        ) : null}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-semibold text-ink">Pilihan Pengisi & Kunci Benar (2 sampai 6 pilihan)</p>
+                        <button
+                            type="button"
+                            disabled={disabled || form.choices.length >= 6}
+                            onClick={() => addOptionItem('choices', 'correct_choice')}
+                            className="inline-flex items-center gap-1 min-h-11 px-3 rounded-[12px] border border-border-control bg-surface text-xs font-bold text-ink disabled:opacity-40"
+                        >
+                            <Plus className="w-4 h-4" aria-hidden="true" />
+                            Tambah Pilihan
+                        </button>
+                    </div>
+                    {form.choices.map((ch, idx) => (
+                        <div key={ch.id} className="flex items-center gap-2">
+                            <input
+                                type="radio"
+                                name="correct_choice"
+                                checked={form.correct_choice === ch.id}
+                                disabled={disabled}
+                                onChange={() => setForm({ ...form, correct_choice: ch.id })}
+                                className="w-4 h-4 accent-success shrink-0"
+                                aria-label={`Jadikan pilihan ${ch.id} sebagai kunci benar`}
+                            />
+                            <span className="w-7 text-sm font-bold text-ink">{ch.id}.</span>
+                            <input
+                                type="text"
+                                value={ch.label}
+                                disabled={disabled}
+                                onChange={(e) => {
+                                    const next = [...form.choices];
+                                    next[idx] = { ...ch, label: e.target.value };
+                                    setForm({ ...form, choices: next });
+                                }}
+                                placeholder={`Pilihan ${ch.id}`}
+                                className="flex-1 h-11 px-3 rounded-[12px] border border-border-control bg-surface text-sm"
+                                required
+                            />
+                            <button
+                                type="button"
+                                disabled={disabled || form.choices.length <= 2}
+                                onClick={() => removeOptionItem('choices', 'correct_choice', idx)}
+                                aria-label={`Hapus pilihan ${ch.id}`}
+                                className="inline-flex items-center justify-center min-w-11 min-h-11 text-brand disabled:opacity-40"
+                            >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            <div>
+                <label htmlFor="explanation" className="block text-sm font-semibold text-ink mb-1">
+                    Pembahasan Jawaban (opsional)
+                </label>
+                <textarea
+                    id="explanation"
+                    rows={2}
+                    value={form.explanation}
+                    disabled={disabled}
+                    onChange={(e) => setForm({ ...form, explanation: e.target.value })}
+                    placeholder="Ditampilkan setelah Pelajar menyelesaikan soal"
+                    className="w-full p-3 rounded-[12px] border border-border-control bg-surface text-sm text-ink"
+                />
+            </div>
+
+            <div className="flex flex-wrap gap-2 justify-end">
+                {onCancel && (
+                    <TactileButton variant="neutral" onClick={onCancel}>
+                        Batal
+                    </TactileButton>
+                )}
+                <TactileButton type="submit" variant="brand" disabled={disabled || processing}>
+                    {processing ? 'Menyimpan...' : submitLabel}
+                </TactileButton>
+            </div>
+        </form>
+    );
+}
+```
+
+**Penjelasan Kode — `resources/js/Components/Admin/QuestionEditor.jsx`**
+- **Fungsi & Tujuan:** Komponen formulir React terpadu untuk membuat dan menyunting 4 jenis soal terstruktur (`multiple_choice`, `word_order`, `matching`, `fill_blank`), dipakai oleh `LessonBuilder` (soal latihan pelajaran) dan `Quizzes` (soal kuis bagian dengan pemetaan `primary_lesson_id`).
+- **Penjelasan Kode:**
+  - **Konstanta & Helper Awal:** `QUESTION_TYPES` mendefinisikan 4 tipe soal sesuai enum backend; `OPTION_LETTERS` (`A`–`F`) memberi label huruf opsi otomatis; `nextNumericSuffix(items, prefix)` membaca angka terbesar pada ID berawalan prefix (`W`, `L`, `R`) agar ID baru tetap unik saat ada item yang dihapus; `buildInitialState(initialQuestion, unitLessons)` mengisi state awal form dari soal yang disunting atau nilai bawaan (4 opsi pilihan ganda, 3 balok kata, 3 pasangan matching, 3 pilihan rumpang, serta `primary_lesson_id` ke pelajaran pertama bila `unitLessons` disediakan); `collectErrorMessages(errors)` menyaring error Laravel yang relevan dengan field soal (`question_type`, `question_text`, `points`, `primary_lesson_id`, `question_data*`, `answer_key*`) untuk ditampilkan di banner `role="alert"`.
+  - **Handler `handleSubmit`:** Mengemas `question_data` dan `answer_key` sesuai `form.question_type` aktif, mengonversi `points` ke `Number`, menyertakan `primary_lesson_id` hanya bila `unitLessons` dikirim (konteks Kuis Bagian), lalu memanggil `onSubmit(payload)`.
+  - **Manipulasi Dinamis per Tipe Soal:**
+    - `multiple_choice` & `fill_blank`: `addOptionItem` (maksimal 6) dan `removeOptionItem` (minimal 2) mengindeks ulang ID opsi ke huruf `A`–`F` secara berurutan dan memperbarui kunci jawaban (`correct_option` / `correct_choice`) agar tetap sinkron atau jatuh ke opsi pertama bila kunci lama dihapus.
+    - `word_order`: `addWordBlock` (2–12 balok kata `W*`) dan `removeWordBlock` (sekaligus menghapus ID balok tersebut dari `correct_order`). Bagian kunci urutan menyediakan kotak pratinjau urutan terpilih (klik untuk menghapus), daftar balok kata untuk diklik sesuai urutan, tombol `Atur Ulang Urutan`, serta pengingat minimal 2 balok kata.
+    - `matching`: `addMatchingPair` (2–8 pasangan `L*`/`R*`) dan `removeMatchingPair` yang menjaga konsistensi bijeksi `pairs` (menghapus kunci kiri terbuang dan menetapkan ulang fallback item kanan bagi item kiri lain bila item kanan pasangannya ikut terhapus).
+    - `fill_blank`: Input `template` memvalidasi keberadaan penanda `___` secara visual dan merender pratinjau langsung (`templateParts`) yang menyorot posisi bagian kosong.
+  - **Aksesibilitas & Kontrol:** Menggunakan token `@theme`, target sentuh minimal `44px` (`min-h-11` / `h-11` / `h-12`), `aria-label` pada radio kunci dan tombol hapus, serta prop `disabled` untuk mengunci seluruh kontrol ketika konten berstatus `pending_review`.
+
 ### Checkpoint Verifikasi
 
-Pastikan kedua berkas tersimpan tanpa syntax error PHP:
+Pastikan seluruh berkas Policy, service, dan FormRequest bebas syntax error PHP, serta komponen React berhasil dikompilasi Vite:
 
 ```bash
+php -l app/Policies/LessonPolicy.php
+php -l app/Policies/QuizPolicy.php
+php -l app/Policies/ValidatorPolicy.php
 php -l app/Services/ContentValidationService.php
 php -l app/Http/Requests/Admin/SaveQuestionRequest.php
+npm run build
 ```
 
 ---
@@ -532,8 +1368,8 @@ Dasbor Admin (`/admin`) memberi Admin gambaran cepat kondisi seluruh pipeline ko
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Http/Controllers/Admin/DashboardController.php` (baru)
-- `resources/js/Pages/Admin/Dashboard.jsx` (baru)
+- `app/Http/Controllers/Admin/DashboardController.php` `[BARU]`
+- `resources/js/Pages/Admin/Dashboard.jsx` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
@@ -612,6 +1448,20 @@ class DashboardController extends Controller
     }
 }
 ```
+
+**Penjelasan Kode — `app/Http/Controllers/Admin/DashboardController.php`**
+- **Fungsi & Tujuan:** Controller *thin* untuk halaman beranda Panel Admin (`/admin`) yang mengumpulkan ringkasan status pipeline kurikulum (`Lesson` dan `UnitQuiz`), daftar tindakan prioritas bagi Admin, serta statistik aktivitas pengguna.
+- **Penjelasan Kode:**
+  - `index()`: Mengambil seluruh pelajaran dan kuis beserta relasi unit ringkasnya, lalu membentuk tiga kelompok props Inertia untuk komponen `Admin/Dashboard`:
+    - `pipeline_counts`: Menjumlahkan jumlah `Lesson` dan `UnitQuiz` pada lima status `ContentStatus` (`draft`, `pending_review`, `changes_requested`, `approved`, `published`) menggunakan koleksi hasil query.
+    - `priority_actions`: Menggabungkan pelajaran dan kuis yang berstatus `ContentStatus::Approved` (siap diterbitkan Admin) atau `ContentStatus::ChangesRequested` (membutuhkan revisi dari catatan Validator), memetakan tiap item menjadi payload standar (`id`, `type`, `title`, `unit_title`, `status`, `href`), lalu membatasi maksimal 8 item pertama (`take(8)->values()`). Tautan `href` otomatis mengarah ke `/admin/lessons/{id}` untuk pelajaran atau `/admin/quizzes?unit_id={unit_id}` untuk kuis.
+    - `learner_summary`: Menyajikan ringkasan tiga metrik utama: `total_learners`, `completed_lessons`, dan `active_validators`.
+- **Breakdown Query & Transaksi:**
+  - `Lesson::with('unit:id,title,order_number')->get()` dan `UnitQuiz::with('unit:id,title,order_number')->get()`: Menggunakan eager loading dengan proyeksi kolom eksplisit (`id,title,order_number`) pada relasi `unit` untuk menghindari N+1 query saat membentuk `unit_title` di `priority_actions`, sementara agregasi `pipeline_counts` dan penyaringan `priority_actions` dilakukan di memori koleksi agar tidak memecah menjadi banyak query `COUNT`.
+  - `Profile::where('role', UserRole::Learner)->count()`: Menghitung total profil pelajar menggunakan `SELECT COUNT(*)`.
+  - `LearnerLessonProgress::where('status', 'completed')->count()`: Menghitung total penyelesaian pelajaran lintas pelajar di tabel `learner_lesson_progress`.
+  - `Profile::where('role', UserRole::Validator)->where('is_active', true)->count()`: Menghitung jumlah akun Validator yang sedang aktif.
+  - Tidak ada transaksi tulis karena endpoint ini murni bersifat baca (*read-only*).
 
 Selanjutnya, buat berkas `resources/js/Pages/Admin/Dashboard.jsx` dengan isi lengkap berikut:
 
@@ -782,23 +1632,7 @@ export default function Dashboard({ pipeline_counts, priority_actions, learner_s
 }
 ```
 
-### Bedah Kode Penting
-
-#### 1. `app/Http/Controllers/Admin/DashboardController.php`
-- **Fungsi & Tujuan:** Controller *thin* untuk halaman beranda Panel Admin (`/admin`) yang mengumpulkan ringkasan status pipeline kurikulum (`Lesson` dan `UnitQuiz`), daftar tindakan prioritas bagi Admin, serta statistik aktivitas pengguna.
-- **Penjelasan Kode:**
-  - `index()`: Mengambil seluruh pelajaran dan kuis beserta relasi unit ringkasnya, lalu membentuk tiga kelompok props Inertia untuk komponen `Admin/Dashboard`:
-    - `pipeline_counts`: Menjumlahkan jumlah `Lesson` dan `UnitQuiz` pada lima status `ContentStatus` (`draft`, `pending_review`, `changes_requested`, `approved`, `published`) menggunakan koleksi hasil query.
-    - `priority_actions`: Menggabungkan pelajaran dan kuis yang berstatus `ContentStatus::Approved` (siap diterbitkan Admin) atau `ContentStatus::ChangesRequested` (membutuhkan revisi dari catatan Validator), memetakan tiap item menjadi payload standar (`id`, `type`, `title`, `unit_title`, `status`, `href`), lalu membatasi maksimal 8 item pertama (`take(8)->values()`). Tautan `href` otomatis mengarah ke `/admin/lessons/{id}` untuk pelajaran atau `/admin/quizzes?unit_id={unit_id}` untuk kuis.
-    - `learner_summary`: Menyajikan ringkasan tiga metrik utama: `total_learners`, `completed_lessons`, dan `active_validators`.
-- **Breakdown Query & Transaksi:**
-  - `Lesson::with('unit:id,title,order_number')->get()` dan `UnitQuiz::with('unit:id,title,order_number')->get()`: Menggunakan eager loading dengan proyeksi kolom eksplisit (`id,title,order_number`) pada relasi `unit` untuk menghindari N+1 query saat membentuk `unit_title` di `priority_actions`, sementara agregasi `pipeline_counts` dan penyaringan `priority_actions` dilakukan di memori koleksi agar tidak memecah menjadi banyak query `COUNT`.
-  - `Profile::where('role', UserRole::Learner)->count()`: Menghitung total profil pelajar menggunakan `SELECT COUNT(*)`.
-  - `LearnerLessonProgress::where('status', 'completed')->count()`: Menghitung total penyelesaian pelajaran lintas pelajar di tabel `learner_lesson_progress`.
-  - `Profile::where('role', UserRole::Validator)->where('is_active', true)->count()`: Menghitung jumlah akun Validator yang sedang aktif.
-  - Tidak ada transaksi tulis karena endpoint ini murni bersifat baca (*read-only*).
-
-#### 2. `resources/js/Pages/Admin/Dashboard.jsx`
+**Penjelasan Kode — `resources/js/Pages/Admin/Dashboard.jsx`**
 - **Fungsi & Tujuan:** Antarmuka halaman Dasbor Admin yang menyajikan status pipeline kurikulum secara visual, spanduk pengingat penerbitan, pintasan aksi cepat, ringkasan metrik aktivitas, serta daftar tindakan prioritas.
 - **Penjelasan Kode:**
   - Menerima props `{ pipeline_counts, priority_actions, learner_summary }` dari `DashboardController@index` dan dibungkus `AppLayout` dengan judul `<Head title="Dasbor Admin" />`.
@@ -826,8 +1660,8 @@ Admin membutuhkan halaman terpusat untuk melihat hirarki kurikulum: daftar Unit,
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Http/Controllers/Admin/UnitController.php` (baru)
-- `resources/js/Pages/Admin/Units.jsx` (baru)
+- `app/Http/Controllers/Admin/UnitController.php` `[BARU]`
+- `resources/js/Pages/Admin/Units.jsx` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
@@ -1024,6 +1858,22 @@ class UnitController extends Controller
     }
 }
 ```
+
+**Penjelasan Kode — `app/Http/Controllers/Admin/UnitController.php`**
+- **Fungsi & Tujuan:** Mengelola struktur hierarki kurikulum di `/admin/units` — menampilkan daftar Bagian (`Unit`), pelajaran di dalamnya (`Lesson`), serta ringkasan Kuis Bagian (`UnitQuiz`), termasuk operasi tambah/ubah/hapus Unit dan tambah/hapus Pelajaran secara aman.
+- **Penjelasan Kode:**
+  - `index()`: Memuat semua `Unit` berurutan menurut `order_number` beserta pelajaran terurut dan ringkasan kuis (termasuk jumlah soalnya), lalu memetakan payload eksplisit untuk komponen `Admin/Units`.
+  - `store(Request $request)`: Memvalidasi `title` (wajib, maks 200 karakter) dan `description` (opsional), lalu membuat `Unit` baru berstatus `ContentStatus::Published` sekaligus satu kerangka `UnitQuiz` pendamping berstatus `ContentStatus::Draft` dengan `passing_score` `75.00` dan `content_version` `1`.
+  - `update(Request $request, Unit $unit)`: Memvalidasi dan menormalisasi (`trim`) judul serta deskripsi bagian; string deskripsi kosong diubah menjadi `null`.
+  - `storeLesson(Request $request, Unit $unit)`: Memvalidasi metadata pelajaran baru (`title`, `description`, `objective`, `order_number` opsional). Jika `order_number` tidak dikirim, dihitung otomatis dari `max('order_number') + 1`. Menolak jika nomor urut bentrok pada unit yang sama, membuat `Lesson` berstatus `ContentStatus::Draft` versi `1`, lalu langsung mengarahkan Admin ke rute `admin.lessons.edit` agar bisa langsung mengisi materi.
+  - `destroy(Unit $unit)`: Melindungi integritas kurikulum dengan dua guard: menolak hapus jika total unit `<= 1`, serta menolak jika ada pelajaran atau kuis pada unit tersebut yang berstatus `ContentStatus::PendingReview`. Jika aman, menghapus kosakata yang terkait `first_lesson_id`, menghapus unit, dan merapikan ulang `order_number` unit tersisa mulai dari `1`.
+  - `destroyLesson(Lesson $lesson)`: Menolak penghapusan apabila pelajaran berstatus `ContentStatus::PendingReview`. Jika aman, menghapus kosakata dengan `first_lesson_id` milik pelajaran tersebut, menghapus pelajaran, lalu merapikan ulang `order_number` pelajaran tersisa pada unit yang sama.
+- **Breakdown Query & Transaksi:**
+  - `index()`: Menjalankan `Unit::with(['lessons' => fn ($q) => $q->orderBy('order_number'), 'quiz' => fn ($q) => $q->select(['id', 'unit_id', 'title', 'status', 'content_version'])->withCount('questions')])->orderBy('order_number')->get()`. Penggunaan `withCount('questions')` pada relasi `quiz` menghasilkan subquery `COUNT(*)` tanpa memuat seluruh baris soal kuis, dan proyeksi `select(...)` menjaga payload tetap ringan.
+  - `store()`: Membungkus `Unit::max('order_number') + 1`, `Unit::create(...)`, dan `UnitQuiz::create(...)` dalam satu `DB::transaction()` agar setiap Unit baru dijamin memiliki pasangan `UnitQuiz` secara atomik.
+  - `storeLesson()`: Mengeksekusi `$unit->lessons()->max('order_number')` untuk penomoran otomatis dan `$unit->lessons()->where('order_number', $orderNumber)->exists()` untuk mencegah duplikasi urutan sebelum `$unit->lessons()->create(...)`.
+  - `destroy()`: Mengecek `Unit::count() <= 1` serta `$unit->lessons()->where('status', ContentStatus::PendingReview)->exists()`. Di dalam `DB::transaction()`, menjalankan `Vocabulary::whereIn('first_lesson_id', $unit->lessons()->pluck('id'))->delete()`, `$unit->delete()`, lalu iterasi `Unit::orderBy('order_number')->get()` untuk memperbarui `order_number` yang bergeser (`re-indexing`).
+  - `destroyLesson()`: Di dalam `DB::transaction()`, menghapus `Vocabulary::where('first_lesson_id', $lesson->id)->delete()`, menjalankan `$lesson->delete()`, lalu melakukan *re-indexing* pada `$unit->lessons()->orderBy('order_number')->get()` agar urutan pelajaran tetap rapat tanpa celah.
 
 Selanjutnya, buat berkas `resources/js/Pages/Admin/Units.jsx` dengan isi lengkap berikut:
 
@@ -1497,25 +2347,7 @@ export default function Units({ units }) {
 }
 ```
 
-### Bedah Kode Penting
-
-#### 1. `app/Http/Controllers/Admin/UnitController.php`
-- **Fungsi & Tujuan:** Mengelola struktur hierarki kurikulum di `/admin/units` — menampilkan daftar Bagian (`Unit`), pelajaran di dalamnya (`Lesson`), serta ringkasan Kuis Bagian (`UnitQuiz`), termasuk operasi tambah/ubah/hapus Unit dan tambah/hapus Pelajaran secara aman.
-- **Penjelasan Kode:**
-  - `index()`: Memuat semua `Unit` berurutan menurut `order_number` beserta pelajaran terurut dan ringkasan kuis (termasuk jumlah soalnya), lalu memetakan payload eksplisit untuk komponen `Admin/Units`.
-  - `store(Request $request)`: Memvalidasi `title` (wajib, maks 200 karakter) dan `description` (opsional), lalu membuat `Unit` baru berstatus `ContentStatus::Published` sekaligus satu kerangka `UnitQuiz` pendamping berstatus `ContentStatus::Draft` dengan `passing_score` `75.00` dan `content_version` `1`.
-  - `update(Request $request, Unit $unit)`: Memvalidasi dan menormalisasi (`trim`) judul serta deskripsi bagian; string deskripsi kosong diubah menjadi `null`.
-  - `storeLesson(Request $request, Unit $unit)`: Memvalidasi metadata pelajaran baru (`title`, `description`, `objective`, `order_number` opsional). Jika `order_number` tidak dikirim, dihitung otomatis dari `max('order_number') + 1`. Menolak jika nomor urut bentrok pada unit yang sama, membuat `Lesson` berstatus `ContentStatus::Draft` versi `1`, lalu langsung mengarahkan Admin ke rute `admin.lessons.edit` agar bisa langsung mengisi materi.
-  - `destroy(Unit $unit)`: Melindungi integritas kurikulum dengan dua guard: menolak hapus jika total unit `<= 1`, serta menolak jika ada pelajaran atau kuis pada unit tersebut yang berstatus `ContentStatus::PendingReview`. Jika aman, menghapus kosakata yang terkait `first_lesson_id`, menghapus unit, dan merapikan ulang `order_number` unit tersisa mulai dari `1`.
-  - `destroyLesson(Lesson $lesson)`: Menolak penghapusan apabila pelajaran berstatus `ContentStatus::PendingReview`. Jika aman, menghapus kosakata dengan `first_lesson_id` milik pelajaran tersebut, menghapus pelajaran, lalu merapikan ulang `order_number` pelajaran tersisa pada unit yang sama.
-- **Breakdown Query & Transaksi:**
-  - `index()`: Menjalankan `Unit::with(['lessons' => fn ($q) => $q->orderBy('order_number'), 'quiz' => fn ($q) => $q->select(['id', 'unit_id', 'title', 'status', 'content_version'])->withCount('questions')])->orderBy('order_number')->get()`. Penggunaan `withCount('questions')` pada relasi `quiz` menghasilkan subquery `COUNT(*)` tanpa memuat seluruh baris soal kuis, dan proyeksi `select(...)` menjaga payload tetap ringan.
-  - `store()`: Membungkus `Unit::max('order_number') + 1`, `Unit::create(...)`, dan `UnitQuiz::create(...)` dalam satu `DB::transaction()` agar setiap Unit baru dijamin memiliki pasangan `UnitQuiz` secara atomik.
-  - `storeLesson()`: Mengeksekusi `$unit->lessons()->max('order_number')` untuk penomoran otomatis dan `$unit->lessons()->where('order_number', $orderNumber)->exists()` untuk mencegah duplikasi urutan sebelum `$unit->lessons()->create(...)`.
-  - `destroy()`: Mengecek `Unit::count() <= 1` serta `$unit->lessons()->where('status', ContentStatus::PendingReview)->exists()`. Di dalam `DB::transaction()`, menjalankan `Vocabulary::whereIn('first_lesson_id', $unit->lessons()->pluck('id'))->delete()`, `$unit->delete()`, lalu iterasi `Unit::orderBy('order_number')->get()` untuk memperbarui `order_number` yang bergeser (`re-indexing`).
-  - `destroyLesson()`: Di dalam `DB::transaction()`, menghapus `Vocabulary::where('first_lesson_id', $lesson->id)->delete()`, menjalankan `$lesson->delete()`, lalu melakukan *re-indexing* pada `$unit->lessons()->orderBy('order_number')->get()` agar urutan pelajaran tetap rapat tanpa celah.
-
-#### 2. `resources/js/Pages/Admin/Units.jsx`
+**Penjelasan Kode — `resources/js/Pages/Admin/Units.jsx`**
 - **Fungsi & Tujuan:** Antarmuka akordeon Manajemen Kurikulum (`/admin/units`) yang memungkinkan Admin melihat struktur Bagian, Pelajaran, dan Kuis dalam satu layar tanpa perpindahan halaman yang berlebihan.
 - **Penjelasan Kode:**
   - **State & Form Inertia:** Menggunakan `usePage().props` untuk membaca `errors.unit` / `errors.lesson` dari server; `showNewUnitForm` (toggle form tambah bagian), `activeUnitId` (unit yang sedang membuka form tambah pelajaran draf), `editingUnitId` (unit yang sedang disunting metadata-nya), dan `expandedIds` (daftar ID akordeon yang terbuka, diinisialisasi otomatis membuka `units[0].id`). Tiga instance `useForm` terpisah (`newUnitForm`, `editUnitForm`, `newLessonForm`) memastikan state dan error validasi tiap formulir tidak saling menimpa.
@@ -1547,8 +2379,8 @@ Seluruh aksi edit pada `LessonBuilderController` terlebih dahulu memanggil `Cont
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Http/Controllers/Admin/LessonBuilderController.php` (baru)
-- `resources/js/Pages/Admin/LessonBuilder.jsx` (baru)
+- `app/Http/Controllers/Admin/LessonBuilderController.php` `[BARU]`
+- `resources/js/Pages/Admin/LessonBuilder.jsx` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
@@ -1924,6 +2756,28 @@ class LessonBuilderController extends Controller
     }
 }
 ```
+
+**Penjelasan Kode — `app/Http/Controllers/Admin/LessonBuilderController.php`**
+- **Fungsi & Tujuan:** Controller utama ruang kerja `LessonBuilder` (`/admin/lessons/{lesson}`) yang menangani seluruh siklus penyuntingan pelajaran — metadata, CRUD & pengurutan aktivitas, pengelolaan konten materi (kosakata + contoh kalimat), CRUD soal latihan beserta kunci jawabannya, serta transisi status validasi dan penerbitan.
+- **Penjelasan Kode:**
+  - `__construct(private ContentValidationService $validationService)`: Menyuntikkan `ContentValidationService` agar seluruh aksi mutasi konsisten menegakkan aturan penguncian `PendingReview` dan kenaikan `content_version` saat menyunting konten `Published`.
+  - `edit(Lesson $lesson)`: Memuat detail pelajaran lengkap dengan relasi unit, aktivitas terurut, materi (kosakata & contoh), soal + `answerKey` (aman di sini karena rute terproteksi `role:admin`, berbeda dengan controller Learner yang melarang eager-load `answerKey`), serta 5 riwayat tinjauan terakhir (`contentReviews`). Mengembalikan props `lesson`, `activities`, `is_locked` (`$lesson->status === ContentStatus::PendingReview`), dan `reviews` ke halaman `Admin/LessonBuilder`.
+  - `update(Request $request, Lesson $lesson)`: Memanggil `prepareForEdit($lesson)`, memvalidasi `title`, `description`, `objective`, lalu memperbarui identitas pelajaran.
+  - `storeActivity(Request $request, Lesson $lesson)`: Memanggil `prepareForEdit($lesson)`, memvalidasi `activity_type` (`ActivityType` enum), `title`, `instruction`, `is_required`, menambahkan aktivitas di urutan terakhir, dan otomatis membuat baris kosong `material` (`estimated_duration: 60`) bila tipenya `ActivityType::Material`.
+  - `destroyActivity(LessonActivity $activity)`: Memanggil `prepareForEdit($lesson)`, menghapus aktivitas, lalu menomori ulang `order_number` aktivitas tersisa mulai dari `1`.
+  - `reorderActivities(Request $request, Lesson $lesson)`: Memanggil `prepareForEdit($lesson)`, memvalidasi array UUID `ordered_ids`, lalu memperbarui `order_number` setiap aktivitas sesuai posisi indeksnya.
+  - `updateMaterial(Request $request, LessonActivity $activity)`: Menjaga guard bahwa `$activity->activity_type === ActivityType::Material` (melempar `ValidationException` bila salah tipe), memanggil `prepareForEdit($lesson)`, memvalidasi metadata aktivitas, isi materi, array `vocabularies`, dan array `examples`, lalu menyimpan semuanya secara atomik.
+  - `storeQuestion(SaveQuestionRequest $request, LessonActivity $activity)`: Menjaga guard `$activity->activity_type === ActivityType::Exercise`, memanggil `prepareForEdit($lesson)`, memanfaatkan validasi terstruktur dari `SaveQuestionRequest`, lalu membuat `LessonQuestion` dan baris `answerKey` terkait.
+  - `updateQuestion(SaveQuestionRequest $request, LessonQuestion $question)`: Memanggil `prepareForEdit($lesson)`, memperbarui kolom soal, dan melakukan *upsert* kunci jawaban via `answerKey()->updateOrCreate(...)`.
+  - `destroyQuestion(LessonQuestion $question)`: Memanggil `prepareForEdit($lesson)`, menghapus soal, dan menomori ulang `order_number` soal tersisa pada aktivitas tersebut.
+  - `submitReview()`, `cancelReview()`, `publish()`: Mendelegasikan langsung transisi status ke `ContentValidationService` (`submitForReview`, `cancelReview`, `publish`) sesuai prinsip *thin controller*.
+- **Breakdown Query & Transaksi:**
+  - `edit()`: Menjalankan satu panggilan `$lesson->load([...])` dengan eager-loading bertingkat (`unit:id,title,order_number`, `activities` diurutkan `order_number`, `activities.material.vocabularies`, `activities.material.examples`, `activities.questions.answerKey`, serta `contentReviews` dengan `with('reviewer:id,full_name')->orderByDesc('submitted_at')->limit(5)`) sehingga seluruh halaman editor dimuat tanpa N+1 query.
+  - `storeActivity()`: Dalam `DB::transaction()`, menghitung `(int) $lesson->activities()->max('order_number') + 1`, mengeksekusi `INSERT` pada `lesson_activities`, dan (jika bertipe `Material`) `INSERT` awal pada `lesson_materials`.
+  - `destroyActivity()` & `destroyQuestion()`: Keduanya menggunakan `DB::transaction()` untuk menghapus target lalu membaca item tersisa (`orderBy('order_number')->get()`) dan melakukan *re-indexing* `order_number` mulai dari `1`.
+  - `reorderActivities()`: Dalam `DB::transaction()`, memperbarui `order_number` per aktivitas dengan klausa `$lesson->activities()->where('id', $activityId)->update(['order_number' => $index + 1])` sehingga hanya aktivitas milik pelajaran tersebut yang bisa diubah urutannya.
+  - `updateMaterial()`: Dalam `DB::transaction()`, memperbarui `title`/`instruction` aktivitas bila ada, melakukan `$activity->material()->updateOrCreate(['activity_id' => $activity->id], [...])`, lalu menyinkronkan kosakata: mengambil `$existingPivotIds` dari tabel pivot `material_vocabularies`, memanggil `Vocabulary::firstOrCreate(...)` (kunci unik: `first_lesson_id`, `pasan_word`, `indonesian_meaning` dengan status awal `Draft`), menyusun array `$syncVocabs` yang mempertahankan `id` pivot lama atau membuat UUID baru (`Str::uuid()->toString()`) beserta `order_number`, lalu memanggil `$material->vocabularies()->sync($syncVocabs)`. Untuk contoh kalimat, seluruh baris lama dihapus (`$material->examples()->delete()`) lalu dibuat ulang sesuai urutan terbaru.
+  - `storeQuestion()` & `updateQuestion()`: Membungkus operasi pada tabel `lesson_questions` dan `lesson_question_answer_keys` dalam `DB::transaction()` agar setiap soal selalu memiliki pasangan kunci jawaban yang sinkron (memakai `updateOrCreate(['question_id' => $question->id], ...)` saat update).
 
 Selanjutnya, buat berkas `resources/js/Pages/Admin/LessonBuilder.jsx` dengan isi lengkap berikut:
 
@@ -2582,31 +3436,7 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
 }
 ```
 
-### Bedah Kode Penting
-
-#### 1. `app/Http/Controllers/Admin/LessonBuilderController.php`
-- **Fungsi & Tujuan:** Controller utama ruang kerja `LessonBuilder` (`/admin/lessons/{lesson}`) yang menangani seluruh siklus penyuntingan pelajaran — metadata, CRUD & pengurutan aktivitas, pengelolaan konten materi (kosakata + contoh kalimat), CRUD soal latihan beserta kunci jawabannya, serta transisi status validasi dan penerbitan.
-- **Penjelasan Kode:**
-  - `__construct(private ContentValidationService $validationService)`: Menyuntikkan `ContentValidationService` agar seluruh aksi mutasi konsisten menegakkan aturan penguncian `PendingReview` dan kenaikan `content_version` saat menyunting konten `Published`.
-  - `edit(Lesson $lesson)`: Memuat detail pelajaran lengkap dengan relasi unit, aktivitas terurut, materi (kosakata & contoh), soal + `answerKey` (aman di sini karena rute terproteksi `role:admin`, berbeda dengan controller Learner yang melarang eager-load `answerKey`), serta 5 riwayat tinjauan terakhir (`contentReviews`). Mengembalikan props `lesson`, `activities`, `is_locked` (`$lesson->status === ContentStatus::PendingReview`), dan `reviews` ke halaman `Admin/LessonBuilder`.
-  - `update(Request $request, Lesson $lesson)`: Memanggil `prepareForEdit($lesson)`, memvalidasi `title`, `description`, `objective`, lalu memperbarui identitas pelajaran.
-  - `storeActivity(Request $request, Lesson $lesson)`: Memanggil `prepareForEdit($lesson)`, memvalidasi `activity_type` (`ActivityType` enum), `title`, `instruction`, `is_required`, menambahkan aktivitas di urutan terakhir, dan otomatis membuat baris kosong `material` (`estimated_duration: 60`) bila tipenya `ActivityType::Material`.
-  - `destroyActivity(LessonActivity $activity)`: Memanggil `prepareForEdit($lesson)`, menghapus aktivitas, lalu menomori ulang `order_number` aktivitas tersisa mulai dari `1`.
-  - `reorderActivities(Request $request, Lesson $lesson)`: Memanggil `prepareForEdit($lesson)`, memvalidasi array UUID `ordered_ids`, lalu memperbarui `order_number` setiap aktivitas sesuai posisi indeksnya.
-  - `updateMaterial(Request $request, LessonActivity $activity)`: Menjaga guard bahwa `$activity->activity_type === ActivityType::Material` (melempar `ValidationException` bila salah tipe), memanggil `prepareForEdit($lesson)`, memvalidasi metadata aktivitas, isi materi, array `vocabularies`, dan array `examples`, lalu menyimpan semuanya secara atomik.
-  - `storeQuestion(SaveQuestionRequest $request, LessonActivity $activity)`: Menjaga guard `$activity->activity_type === ActivityType::Exercise`, memanggil `prepareForEdit($lesson)`, memanfaatkan validasi terstruktur dari `SaveQuestionRequest`, lalu membuat `LessonQuestion` dan baris `answerKey` terkait.
-  - `updateQuestion(SaveQuestionRequest $request, LessonQuestion $question)`: Memanggil `prepareForEdit($lesson)`, memperbarui kolom soal, dan melakukan *upsert* kunci jawaban via `answerKey()->updateOrCreate(...)`.
-  - `destroyQuestion(LessonQuestion $question)`: Memanggil `prepareForEdit($lesson)`, menghapus soal, dan menomori ulang `order_number` soal tersisa pada aktivitas tersebut.
-  - `submitReview()`, `cancelReview()`, `publish()`: Mendelegasikan langsung transisi status ke `ContentValidationService` (`submitForReview`, `cancelReview`, `publish`) sesuai prinsip *thin controller*.
-- **Breakdown Query & Transaksi:**
-  - `edit()`: Menjalankan satu panggilan `$lesson->load([...])` dengan eager-loading bertingkat (`unit:id,title,order_number`, `activities` diurutkan `order_number`, `activities.material.vocabularies`, `activities.material.examples`, `activities.questions.answerKey`, serta `contentReviews` dengan `with('reviewer:id,full_name')->orderByDesc('submitted_at')->limit(5)`) sehingga seluruh halaman editor dimuat tanpa N+1 query.
-  - `storeActivity()`: Dalam `DB::transaction()`, menghitung `(int) $lesson->activities()->max('order_number') + 1`, mengeksekusi `INSERT` pada `lesson_activities`, dan (jika bertipe `Material`) `INSERT` awal pada `lesson_materials`.
-  - `destroyActivity()` & `destroyQuestion()`: Keduanya menggunakan `DB::transaction()` untuk menghapus target lalu membaca item tersisa (`orderBy('order_number')->get()`) dan melakukan *re-indexing* `order_number` mulai dari `1`.
-  - `reorderActivities()`: Dalam `DB::transaction()`, memperbarui `order_number` per aktivitas dengan klausa `$lesson->activities()->where('id', $activityId)->update(['order_number' => $index + 1])` sehingga hanya aktivitas milik pelajaran tersebut yang bisa diubah urutannya.
-  - `updateMaterial()`: Dalam `DB::transaction()`, memperbarui `title`/`instruction` aktivitas bila ada, melakukan `$activity->material()->updateOrCreate(['activity_id' => $activity->id], [...])`, lalu menyinkronkan kosakata: mengambil `$existingPivotIds` dari tabel pivot `material_vocabularies`, memanggil `Vocabulary::firstOrCreate(...)` (kunci unik: `first_lesson_id`, `pasan_word`, `indonesian_meaning` dengan status awal `Draft`), menyusun array `$syncVocabs` yang mempertahankan `id` pivot lama atau membuat UUID baru (`Str::uuid()->toString()`) beserta `order_number`, lalu memanggil `$material->vocabularies()->sync($syncVocabs)`. Untuk contoh kalimat, seluruh baris lama dihapus (`$material->examples()->delete()`) lalu dibuat ulang sesuai urutan terbaru.
-  - `storeQuestion()` & `updateQuestion()`: Membungkus operasi pada tabel `lesson_questions` dan `lesson_question_answer_keys` dalam `DB::transaction()` agar setiap soal selalu memiliki pasangan kunci jawaban yang sinkron (memakai `updateOrCreate(['question_id' => $question->id], ...)` saat update).
-
-#### 2. `resources/js/Pages/Admin/LessonBuilder.jsx`
+**Penjelasan Kode — `resources/js/Pages/Admin/LessonBuilder.jsx`**
 - **Fungsi & Tujuan:** Antarmuka editor pelajaran terpadu untuk Admin yang menyatukan penyuntingan identitas pelajaran, pengaturan urutan aktivitas, editor materi/kosakata/contoh kalimat, serta daftar dan editor soal latihan dalam satu halaman.
 - **Penjelasan Kode:**
   - **Subkomponen `MaterialEditor({ activity, disabled })`:** Mengelola form materi via `useForm` (judul aktivitas, instruksi, isi materi, catatan, estimasi durasi, daftar dinamis `vocabularies`, dan daftar dinamis `examples`). Mengirim `PUT /admin/activities/${activity.id}/material`, menampilkan banner error validasi dengan `role="alert"`, serta menyediakan tombol tambah/hapus baris kosakata dan contoh kalimat secara dinamis. Seluruh input menghormati prop `disabled` saat pelajaran terkunci.
@@ -2615,7 +3445,7 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
     - Mengelola `metaForm` (identitas pelajaran -> `PUT /admin/lessons/${lesson.id}`), `newActivityForm`, serta state lokal `addingQuestionFor` dan `editingQuestion` untuk membuka komponen `QuestionEditor` secara *inline*.
     - `moveActivity(index, direction)`: Menukar posisi elemen pada salinan array `activities` lalu mengirim `PATCH /admin/lessons/${lesson.id}/activities/reorder` dengan `ordered_ids`.
     - **Header & Spanduk Status:** Menampilkan breadcrumb unit/pelajaran beserta nomor versi (`v{lesson.content_version}`), `StatusBadge`, dan tombol aksi siklus validasi kontekstual (`Ajukan Validasi`, `Batalkan Pengajuan`, atau `Terbitkan Pelajaran`). Menampilkan spanduk kunci kuning (`is_locked`), spanduk peringatan auto-versioning jika `lesson.status === 'published'`, serta spanduk catatan revisi Validator terakhir (`reviews[0].review_note`).
-    - **Daftar Aktivitas:** Merender `<EmptyState />` bila belum ada aktivitas, atau kartu per aktivitas lengkap dengan kontrol `Naik`, `Turun`, `Hapus Aktivitas`. Aktivitas `material` merender `<MaterialEditor />`, sedangkan aktivitas `exercise` menampilkan ringkasan tiap soal lewat `<QuestionSummary />` dan menyematkan `<QuestionEditor />` (dari Modul 04) untuk mode tambah (`POST /admin/activities/${activity.id}/questions`) maupun ubah (`PUT /admin/lesson-questions/${q.id}`).
+    - **Daftar Aktivitas:** Merender `<EmptyState />` bila belum ada aktivitas, atau kartu per aktivitas lengkap dengan kontrol `Naik`, `Turun`, `Hapus Aktivitas`. Aktivitas `material` merender `<MaterialEditor />`, sedangkan aktivitas `exercise` menampilkan ringkasan tiap soal lewat `<QuestionSummary />` dan menyematkan `<QuestionEditor />` (dari Task 8.1) untuk mode tambah (`POST /admin/activities/${activity.id}/questions`) maupun ubah (`PUT /admin/lesson-questions/${q.id}`).
 
 ### Checkpoint Verifikasi
 
@@ -2637,8 +3467,8 @@ Halaman `/admin/quizzes` memungkinkan Admin berpindah antar Unit melalui dropdow
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Http/Controllers/Admin/QuizController.php` (baru)
-- `resources/js/Pages/Admin/Quizzes.jsx` (baru)
+- `app/Http/Controllers/Admin/QuizController.php` `[BARU]`
+- `resources/js/Pages/Admin/Quizzes.jsx` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
@@ -2910,6 +3740,26 @@ class QuizController extends Controller
     }
 }
 ```
+
+**Penjelasan Kode — `app/Http/Controllers/Admin/QuizController.php`**
+- **Fungsi & Tujuan:** Mengelola Kuis Bagian (`/admin/quizzes`) — menampilkan bank soal Kuis Bagian per Unit, menyediakan bank soal pelajaran untuk fitur salin (*import*), menegakkan batas maksimal 20 soal serta pemetaan `primary_lesson_id`, dan mendelegasikan pengajuan validasi, pembatalan, serta penerbitan ke `ContentValidationService`.
+- **Penjelasan Kode:**
+  - `__construct(private ContentValidationService $validationService)`: Menyuntikkan `ContentValidationService` untuk seluruh pemeriksaan kunci status dan transisi validasi.
+  - `index(Request $request)`: Memuat daftar unit untuk dropdown selector, memilih `selectedUnitId` dari query string `unit_id` (atau unit pertama sebagai default), lalu menyusun 3 data utama: `selected_quiz` (lengkap dengan soal, `answerKey`, `primary_lesson_title`, dan flag `is_locked`), `unit_lessons` (daftar pelajaran pada unit tersebut untuk dropdown `primary_lesson_id`), dan `lesson_question_bank` (kumpulan soal latihan dari seluruh pelajaran di unit terpilih untuk fitur impor cepat).
+  - `storeQuestion(SaveQuestionRequest $request, UnitQuiz $quiz)`: Memanggil `prepareForEdit($quiz)`, menolak langsung jika `$quiz->questions()->count() >= 20`, lalu menyimpan `QuizQuestion` beserta `answerKey` menggunakan payload tervalidasi dari `SaveQuestionRequest` (termasuk `primary_lesson_id`).
+  - `importQuestions(Request $request, UnitQuiz $quiz)`: Memanggil `ensureEditable($quiz)` terlebih dahulu, memvalidasi array UUID `lesson_question_ids`, memverifikasi bahwa setiap ID benar-benar berasal dari pelajaran pada `unit_id` yang sama, mengecek agar `$currentCount + $incomingCount <= 20`, lalu menyalin soal beserta kunci jawabannya ke `quiz_questions` dan `quiz_question_answer_keys` dengan `primary_lesson_id` otomatis diisi dari `$source->activity->lesson_id`.
+  - `updateQuestion(SaveQuestionRequest $request, QuizQuestion $question)`: Memanggil `prepareForEdit($quiz)`, memperbarui kolom soal kuis (termasuk `primary_lesson_id`), dan melakukan *upsert* pada `answerKey`.
+  - `destroyQuestion(QuizQuestion $question)`: Memanggil `prepareForEdit($quiz)`, menghapus soal kuis, dan menomori ulang `order_number` soal yang tersisa mulai dari `1`.
+  - `submitReview()`, `cancelReview()`, `publish()`: Mendelegasikan langsung ke `ContentValidationService` (`submitForReview` memvalidasi rentang 15–20 soal dan kecocokan `primary_lesson_id`).
+- **Breakdown Query & Transaksi:**
+  - `index()`: Menjalankan 3 query terstruktur tanpa N+1:
+    1. `Unit::orderBy('order_number')->get(['id', 'title', 'order_number'])` dengan proyeksi kolom eksplisit.
+    2. `UnitQuiz::with(['questions' => fn ($q) => $q->orderBy('order_number'), 'questions.answerKey', 'questions.primaryLesson:id,title,order_number'])->where('unit_id', $selectedUnitId)->first()`.
+    3. `Lesson::where('unit_id', $selectedUnitId)->with(['activities' => fn ($q) => $q->where('activity_type', ActivityType::Exercise)->orderBy('order_number'), 'activities.questions.answerKey'])->orderBy('order_number')->get()`, lalu mem-flatten soal per pelajaran memakai `flatMap` untuk `lesson_question_bank`.
+  - `storeQuestion()`: Mengeksekusi `$quiz->questions()->count()` sebelum transaksi. Di dalam `DB::transaction()`, menghitung `(int) $quiz->questions()->max('order_number') + 1`, lalu membuat baris di `quiz_questions` dan `quiz_question_answer_keys` secara atomik.
+  - `importQuestions()`: Memuat sumber soal secara selektif dengan `LessonQuestion::with(['activity.lesson:id,unit_id', 'answerKey'])->whereIn('id', $requestedIds)->whereHas('activity.lesson', fn ($q) => $q->where('unit_id', $quiz->unit_id))->get()->keyBy('id')` sehingga soal lintas unit otomatis terfilter dan langsung ditolak pada loop pengecekan. Di dalam `DB::transaction()`, memanggil `bumpVersionIfPublished($quiz)` (agar versi hanya naik jika semua validasi kuota dan kepemilikan unit sudah lolos), menghitung `$nextOrder`, lalu menyalin semua soal dan `answerKey` secara berurutan.
+  - `updateQuestion()`: Membungkus `$question->update(...)` dan `$question->answerKey()->updateOrCreate(['question_id' => $question->id], ['answer_key' => $validated['answer_key']])` dalam `DB::transaction()`.
+  - `destroyQuestion()`: Di dalam `DB::transaction()`, menghapus soal lalu melakukan query `$quiz->questions()->orderBy('order_number')->get()` untuk memperbarui `order_number` agar berurutan kembali dari `1`.
 
 Selanjutnya, buat berkas `resources/js/Pages/Admin/Quizzes.jsx` dengan isi lengkap berikut:
 
@@ -3343,29 +4193,7 @@ export default function Quizzes({
 }
 ```
 
-### Bedah Kode Penting
-
-#### 1. `app/Http/Controllers/Admin/QuizController.php`
-- **Fungsi & Tujuan:** Mengelola Kuis Bagian (`/admin/quizzes`) — menampilkan bank soal Kuis Bagian per Unit, menyediakan bank soal pelajaran untuk fitur salin (*import*), menegakkan batas maksimal 20 soal serta pemetaan `primary_lesson_id`, dan mendelegasikan pengajuan validasi, pembatalan, serta penerbitan ke `ContentValidationService`.
-- **Penjelasan Kode:**
-  - `__construct(private ContentValidationService $validationService)`: Menyuntikkan `ContentValidationService` untuk seluruh pemeriksaan kunci status dan transisi validasi.
-  - `index(Request $request)`: Memuat daftar unit untuk dropdown selector, memilih `selectedUnitId` dari query string `unit_id` (atau unit pertama sebagai default), lalu menyusun 3 data utama: `selected_quiz` (lengkap dengan soal, `answerKey`, `primary_lesson_title`, dan flag `is_locked`), `unit_lessons` (daftar pelajaran pada unit tersebut untuk dropdown `primary_lesson_id`), dan `lesson_question_bank` (kumpulan soal latihan dari seluruh pelajaran di unit terpilih untuk fitur impor cepat).
-  - `storeQuestion(SaveQuestionRequest $request, UnitQuiz $quiz)`: Memanggil `prepareForEdit($quiz)`, menolak langsung jika `$quiz->questions()->count() >= 20`, lalu menyimpan `QuizQuestion` beserta `answerKey` menggunakan payload tervalidasi dari `SaveQuestionRequest` (termasuk `primary_lesson_id`).
-  - `importQuestions(Request $request, UnitQuiz $quiz)`: Memanggil `ensureEditable($quiz)` terlebih dahulu, memvalidasi array UUID `lesson_question_ids`, memverifikasi bahwa setiap ID benar-benar berasal dari pelajaran pada `unit_id` yang sama, mengecek agar `$currentCount + $incomingCount <= 20`, lalu menyalin soal beserta kunci jawabannya ke `quiz_questions` dan `quiz_question_answer_keys` dengan `primary_lesson_id` otomatis diisi dari `$source->activity->lesson_id`.
-  - `updateQuestion(SaveQuestionRequest $request, QuizQuestion $question)`: Memanggil `prepareForEdit($quiz)`, memperbarui kolom soal kuis (termasuk `primary_lesson_id`), dan melakukan *upsert* pada `answerKey`.
-  - `destroyQuestion(QuizQuestion $question)`: Memanggil `prepareForEdit($quiz)`, menghapus soal kuis, dan menomori ulang `order_number` soal yang tersisa mulai dari `1`.
-  - `submitReview()`, `cancelReview()`, `publish()`: Mendelegasikan langsung ke `ContentValidationService` (`submitForReview` memvalidasi rentang 15–20 soal dan kecocokan `primary_lesson_id`).
-- **Breakdown Query & Transaksi:**
-  - `index()`: Menjalankan 3 query terstruktur tanpa N+1:
-    1. `Unit::orderBy('order_number')->get(['id', 'title', 'order_number'])` dengan proyeksi kolom eksplisit.
-    2. `UnitQuiz::with(['questions' => fn ($q) => $q->orderBy('order_number'), 'questions.answerKey', 'questions.primaryLesson:id,title,order_number'])->where('unit_id', $selectedUnitId)->first()`.
-    3. `Lesson::where('unit_id', $selectedUnitId)->with(['activities' => fn ($q) => $q->where('activity_type', ActivityType::Exercise)->orderBy('order_number'), 'activities.questions.answerKey'])->orderBy('order_number')->get()`, lalu mem-flatten soal per pelajaran memakai `flatMap` untuk `lesson_question_bank`.
-  - `storeQuestion()`: Mengeksekusi `$quiz->questions()->count()` sebelum transaksi. Di dalam `DB::transaction()`, menghitung `(int) $quiz->questions()->max('order_number') + 1`, lalu membuat baris di `quiz_questions` dan `quiz_question_answer_keys` secara atomik.
-  - `importQuestions()`: Memuat sumber soal secara selektif dengan `LessonQuestion::with(['activity.lesson:id,unit_id', 'answerKey'])->whereIn('id', $requestedIds)->whereHas('activity.lesson', fn ($q) => $q->where('unit_id', $quiz->unit_id))->get()->keyBy('id')` sehingga soal lintas unit otomatis terfilter dan langsung ditolak pada loop pengecekan. Di dalam `DB::transaction()`, memanggil `bumpVersionIfPublished($quiz)` (agar versi hanya naik jika semua validasi kuota dan kepemilikan unit sudah lolos), menghitung `$nextOrder`, lalu menyalin semua soal dan `answerKey` secara berurutan.
-  - `updateQuestion()`: Membungkus `$question->update(...)` dan `$question->answerKey()->updateOrCreate(['question_id' => $question->id], ['answer_key' => $validated['answer_key']])` dalam `DB::transaction()`.
-  - `destroyQuestion()`: Di dalam `DB::transaction()`, menghapus soal lalu melakukan query `$quiz->questions()->orderBy('order_number')->get()` untuk memperbarui `order_number` agar berurutan kembali dari `1`.
-
-#### 2. `resources/js/Pages/Admin/Quizzes.jsx`
+**Penjelasan Kode — `resources/js/Pages/Admin/Quizzes.jsx`**
 - **Fungsi & Tujuan:** Antarmuka pengelola Kuis Bagian (`/admin/quizzes`) yang memungkinkan Admin memilih Unit, memantau progres minimal 15 soal, mengimpor soal dari pelajaran atau membuat soal manual dengan pemetaan `primary_lesson_id`, serta mengendalikan status tinjauan kuis.
 - **Penjelasan Kode:**
   - **State & Nilai Turunan:** Mengelola `showAdd` (editor soal manual), `showImport` (panel impor dari bank soal pelajaran), `selectedImportIds`, `importing`, dan `editingId`. Menghitung secara reaktif `questionCount`, `isCountValid` (`15 <= count <= 20`), `remainingSlots` (`Math.max(0, 20 - questionCount)`), `totalLessonQuestions`, serta `existingQuestionTexts` (`Set` dari teks soal kuis yang sudah ada untuk memberi lencana penanda `"Sudah ada di kuis"` pada panel impor).
@@ -3384,23 +4212,125 @@ php -l app/Http/Controllers/Admin/QuizController.php
 
 ---
 
-## Task 8.6: Membangun Validasi dan Halaman Kelola Kamus di Panel Admin (`/admin/kamus`)
+## Task 8.6: Membangun `DictionaryService` (v1), Validasi, dan Halaman Kelola Kamus di Panel Admin (`/admin/kamus`)
 
 ### Tujuan dan Konsep
 
-Panel Admin memerlukan antarmuka khusus untuk menambah, menyaring, mengubah, menghapus, mengajukan tinjauan, serta membatalkan pengajuan entri kamus mandiri. `Admin\DictionaryController` mempertahankan pola *thin controller*: menerima parameter pencarian `q`, memanggil `Vocabulary::dictionary()` agar kosakata materi pelajaran tidak ikut tampil, mengurutkan entri secara alfabetis dengan `mb_strtolower`, serta mendelegasikan seluruh aksi mutasi ke `DictionaryService`.
+Panel Admin memerlukan layanan domain serta antarmuka khusus untuk menambah, menyaring, mengubah, menghapus, mengajukan tinjauan, serta membatalkan pengajuan entri kamus mandiri. Pada tahap ini, kita membangun `DictionaryService` versi awal (v1) khusus operasi Admin — berisi `save`, `delete`, `submitForReview`, `cancelReview`, beserta helper penjaga `ensureEntry`, `ensureEditable`, dan `requirePending` (method keputusan Validator `approve` dan `requestChanges` akan ditambahkan kemudian pada Modul 09 saat membangun Panel Validator). `Admin\DictionaryController` mempertahankan pola *thin controller*: menerima parameter pencarian `q`, memanggil `Vocabulary::dictionary()` agar kosakata materi pelajaran tidak ikut tampil, mengurutkan entri secara alfabetis dengan `mb_strtolower`, serta mendelegasikan seluruh aksi mutasi ke `DictionaryService`.
 
 Di sisi frontend, `resources/js/Pages/Admin/Dictionary.jsx` menampilkan daftar entri kamus yang dikelompokkan berdasarkan huruf awal (`A`, `B`, `C`, dan seterusnya), disertai formulir tambah/ubah sebaris (*inline*), pencarian dengan *debounce* 300 milidetik, pesan error status dari server, serta kontrol tombol yang otomatis menonaktifkan aksi Ubah dan Hapus saat entri berstatus `pending_review`.
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Http/Requests/Admin/SaveVocabularyRequest.php` (baru)
-- `app/Http/Controllers/Admin/DictionaryController.php` (baru)
-- `resources/js/Pages/Admin/Dictionary.jsx` (baru)
+- `app/Services/DictionaryService.php` `[BARU]` (v1 — khusus operasi Admin)
+- `app/Http/Requests/Admin/SaveVocabularyRequest.php` `[BARU]`
+- `app/Http/Controllers/Admin/DictionaryController.php` `[BARU]`
+- `resources/js/Pages/Admin/Dictionary.jsx` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
-#### 1. `app/Http/Requests/Admin/SaveVocabularyRequest.php`
+#### 1. `app/Services/DictionaryService.php` (v1 — Operasi Admin)
+
+Buat berkas `app/Services/DictionaryService.php` dengan isi versi awal (khusus operasi Admin) berikut:
+
+```php
+<?php
+
+namespace App\Services;
+
+use App\Enums\ContentStatus;
+use App\Models\Vocabulary;
+use Illuminate\Validation\ValidationException;
+
+class DictionaryService
+{
+    public function save(?Vocabulary $entry, array $data): Vocabulary
+    {
+        $attributes = [
+            'pasan_word' => $data['pasan_word'],
+            'indonesian_meaning' => $data['indonesian_meaning'],
+            'source_note' => $data['source_note'] ?? null,
+            'validation_status' => ContentStatus::Draft,
+        ];
+
+        if ($entry === null) {
+            return Vocabulary::create($attributes);
+        }
+
+        $this->ensureEditable($entry);
+        $entry->update($attributes);
+
+        return $entry;
+    }
+
+    public function delete(Vocabulary $entry): void
+    {
+        $this->ensureEditable($entry);
+        $entry->delete();
+    }
+
+    public function submitForReview(Vocabulary $entry): void
+    {
+        $this->ensureEntry($entry);
+
+        if (! in_array($entry->validation_status, [ContentStatus::Draft, ContentStatus::ChangesRequested], true)) {
+            throw ValidationException::withMessages([
+                'status' => 'Hanya entri berstatus Draf atau Perlu Revisi yang dapat diajukan.',
+            ]);
+        }
+
+        $entry->update(['validation_status' => ContentStatus::PendingReview]);
+    }
+
+    public function cancelReview(Vocabulary $entry): void
+    {
+        $this->ensureEntry($entry);
+        $this->requirePending($entry, 'Hanya entri berstatus Menunggu Tinjauan yang pengajuannya dapat dibatalkan.');
+
+        $entry->update(['validation_status' => ContentStatus::Draft]);
+    }
+
+    private function ensureEntry(Vocabulary $entry): void
+    {
+        abort_if($entry->first_lesson_id !== null, 404);
+    }
+
+    private function ensureEditable(Vocabulary $entry): void
+    {
+        $this->ensureEntry($entry);
+
+        if ($entry->validation_status === ContentStatus::PendingReview) {
+            throw ValidationException::withMessages([
+                'status' => 'Entri sedang menunggu tinjauan Validator dan terkunci dari perubahan.',
+            ]);
+        }
+    }
+
+    private function requirePending(Vocabulary $entry, string $message): void
+    {
+        if ($entry->validation_status !== ContentStatus::PendingReview) {
+            throw ValidationException::withMessages(['status' => $message]);
+        }
+    }
+}
+```
+
+**Penjelasan Kode — `app/Services/DictionaryService.php`**
+- **Fungsi & Tujuan:** Layanan domain khusus untuk mengelola entri kamus mandiri Admin (`first_lesson_id IS NULL`) pada versi awal (v1) — menangani pembuatan/pembaruan, penghapusan, pengajuan tinjauan, serta pembatalan pengajuan. Method keputusan Validator (`approve` dan `requestChanges`) akan ditambahkan kemudian di Modul 09.
+- **Penjelasan Kode:**
+  - `save(?Vocabulary $entry, array $data)`: Menyiapkan payload atribut dengan `validation_status => ContentStatus::Draft`. Apabila `$entry === null`, membuat entri kamus baru (`Vocabulary::create`); apabila memperbarui entri yang ada, menjalankan `ensureEditable($entry)` terlebih dahulu lalu memanggil `$entry->update($attributes)` agar suntingan selalu mengembalikan status ke Draf untuk validasi ulang.
+  - `delete(Vocabulary $entry)`: Memanggil `ensureEditable($entry)` sebelum menghapus entri sehingga entri yang sedang berstatus `PendingReview` tidak bisa dihapus.
+  - `submitForReview(Vocabulary $entry)`: Memanggil `ensureEntry()` lalu memverifikasi bahwa `validation_status` adalah `ContentStatus::Draft` atau `ContentStatus::ChangesRequested` sebelum mengubahnya menjadi `ContentStatus::PendingReview`.
+  - `cancelReview(Vocabulary $entry)`: Memanggil `ensureEntry()` dan `requirePending()` sebelum mengembalikan status entri dari `PendingReview` ke `Draft`.
+  - `ensureEntry(Vocabulary $entry)`: Guard `abort_if($entry->first_lesson_id !== null, 404)` yang menolak akses apabila record ternyata merupakan kosakata materi pelajaran.
+  - `ensureEditable(Vocabulary $entry)`: Memanggil `ensureEntry()` lalu melempar `ValidationException` pada kunci `'status'` bila entri berstatus `ContentStatus::PendingReview`.
+  - `requirePending(Vocabulary $entry, string $message)`: Memastikan status entri saat ini adalah `ContentStatus::PendingReview` sebelum aksi pembatalan diproses.
+- **Breakdown Query & Transaksi:**
+  - `save()`: Menjalankan query `INSERT INTO vocabularies` (`Vocabulary::create`) atau `UPDATE vocabularies` (`$entry->update`) setelah guard memastikan `first_lesson_id === null` dan status bukan `PendingReview`.
+  - `delete()`: Menjalankan `DELETE FROM vocabularies WHERE id = ?` setelah lolos guard `ensureEditable()`.
+  - `submitForReview()` & `cancelReview()`: Menjalankan operasi pembaruan status baris tunggal (`UPDATE vocabularies SET validation_status = ? WHERE id = ?`) secara langsung di database.
+
+#### 2. `app/Http/Requests/Admin/SaveVocabularyRequest.php`
 
 Buat berkas `app/Http/Requests/Admin/SaveVocabularyRequest.php` dengan isi lengkap berikut:
 
@@ -3455,8 +4385,17 @@ class SaveVocabularyRequest extends FormRequest
 }
 ```
 
+**Penjelasan Kode — `app/Http/Requests/Admin/SaveVocabularyRequest.php`**
+- **Fungsi & Tujuan:** `FormRequest` khusus untuk memvalidasi input pembuatan dan pembaruan entri kamus mandiri Admin (`/admin/kamus`), memastikan kata Bahasa Pasan dan artinya bersih dari spasi berlebih serta tidak menduplikasi entri kamus mandiri yang sudah ada.
+- **Penjelasan Kode:**
+  - `authorize()`: Mengembalikan `true` karena pembatasan peran Admin ditangani oleh middleware rute `role:admin`.
+  - `prepareForValidation()`: Melakukan `trim()` pada `pasan_word` dan `indonesian_meaning` sebelum aturan validasi dijalankan agar spasi di awal/akhir tidak lolos pengecekan `required` maupun lolos dari pengecekan duplikat.
+  - `rules()`: Mengambil model rute `$this->route('vocabulary')` (bernilai `null` saat `store`, berisi instance `Vocabulary` saat `update`). Menetapkan validasi `pasan_word` (`required`, maks 200), `indonesian_meaning` (`required`, maks 255, plus aturan unik kombinasi), dan `source_note` (`nullable`, maks 1000).
+  - `messages()`: Menyediakan pesan error berbahasa Indonesia yang jelas pada `indonesian_meaning.unique` ketika pasangan kata dan arti yang sama sudah terdaftar di kamus.
+- **Breakdown Query & Transaksi:**
+  - `Rule::unique('vocabularies', 'indonesian_meaning')->whereNull('first_lesson_id')->where('pasan_word', $this->input('pasan_word'))->ignore($current?->id)`: Mengeksekusi query `SELECT COUNT(*)` ke tabel `vocabularies` yang dibatasi hanya pada entri kamus mandiri (`first_lesson_id IS NULL`) dengan `pasan_word` dan `indonesian_meaning` identik, sambil mengecualikan ID entri sendiri saat operasi `update`. Dengan `whereNull('first_lesson_id')`, kosakata milik materi pelajaran tidak menghalangi Admin menambahkan kata yang sama ke kamus mandiri. Tidak ada transaksi tulis pada `FormRequest` ini.
 
-#### 2. `app/Http/Controllers/Admin/DictionaryController.php`
+#### 3. `app/Http/Controllers/Admin/DictionaryController.php`
 
 Buat berkas `app/Http/Controllers/Admin/DictionaryController.php` dengan isi lengkap berikut:
 
@@ -3546,7 +4485,20 @@ class DictionaryController extends Controller
 }
 ```
 
-#### 3. `resources/js/Pages/Admin/Dictionary.jsx`
+**Penjelasan Kode — `app/Http/Controllers/Admin/DictionaryController.php`**
+- **Fungsi & Tujuan:** Controller *thin* untuk pengelolaan kamus mandiri di `/admin/kamus` — menyediakan pencarian entri kamus serta mendelegasikan operasi simpan, hapus, ajukan tinjauan, dan batal tinjauan ke `DictionaryService`.
+- **Penjelasan Kode:**
+  - `__construct(private DictionaryService $dictionary)`: Menyuntikkan `DictionaryService` agar seluruh logika bisnis (penguncian status `pending_review`, reset status ke `draft` saat update, dan transisi review) tetap berada di layer service.
+  - `index(Request $request)`: Membaca dan men-`trim` parameter query `q`, memfilter entri kamus mandiri (`Vocabulary::dictionary()`), mengurutkan secara alfabetis *case-insensitive*, memproyeksikan 5 field eksplisit (`id`, `pasan_word`, `indonesian_meaning`, `source_note`, `validation_status`), lalu merender `Admin/Dictionary` bersama `filters => ['q' => $q]`.
+  - `store(SaveVocabularyRequest $request)`: Memanggil `$this->dictionary->save(null, $request->validated())` untuk menyimpan entri baru berstatus Draf.
+  - `update(SaveVocabularyRequest $request, Vocabulary $vocabulary)`: Memanggil `$this->dictionary->save($vocabulary, $request->validated())` untuk memperbarui entri dan mengembalikannya ke status Draf.
+  - `destroy(Vocabulary $vocabulary)`: Memanggil `$this->dictionary->delete($vocabulary)`.
+  - `submitReview(Vocabulary $vocabulary)` & `cancelReview(Vocabulary $vocabulary)`: Mendelegasikan pengajuan dan pembatalan tinjauan Validator ke `DictionaryService`.
+- **Breakdown Query & Transaksi:**
+  - `index()`: Memulai query dari scope `Vocabulary::dictionary()` (yang memfilter `whereNull('first_lesson_id')` agar kosakata materi pelajaran tidak tercampur). Bila `$q !== ''`, menambahkan klausa terkelompok `where(fn ($sub) => $sub->where('pasan_word', 'like', "%{$q}%")->orWhere('indonesian_meaning', 'like', "%{$q}%"))` agar operator `OR` terisolasi di dalam tanda kurung dan tidak mematahkan filter `first_lesson_id IS NULL`. Hasil `$query->get()` kemudian diurutkan dengan `sortBy(fn (Vocabulary $v) => mb_strtolower($v->pasan_word))` untuk konsistensi urutan huruf tanpa sensitivitas kapital.
+  - Seluruh query tulis (`INSERT`, `UPDATE`, `DELETE`) dan pengamanan transaksi pada `store`, `update`, `destroy`, `submitReview`, dan `cancelReview` didelegasikan sepenuhnya ke `DictionaryService`.
+
+#### 4. `resources/js/Pages/Admin/Dictionary.jsx`
 
 Buat berkas `resources/js/Pages/Admin/Dictionary.jsx` dengan isi lengkap berikut:
 
@@ -3789,32 +4741,7 @@ export default function Dictionary({ vocabularies, filters }) {
 }
 ```
 
-### Bedah Kode Penting
-
-#### 1. `app/Http/Requests/Admin/SaveVocabularyRequest.php`
-- **Fungsi & Tujuan:** `FormRequest` khusus untuk memvalidasi input pembuatan dan pembaruan entri kamus mandiri Admin (`/admin/kamus`), memastikan kata Bahasa Pasan dan artinya bersih dari spasi berlebih serta tidak menduplikasi entri kamus mandiri yang sudah ada.
-- **Penjelasan Kode:**
-  - `authorize()`: Mengembalikan `true` karena pembatasan peran Admin ditangani oleh middleware rute `role:admin`.
-  - `prepareForValidation()`: Melakukan `trim()` pada `pasan_word` dan `indonesian_meaning` sebelum aturan validasi dijalankan agar spasi di awal/akhir tidak lolos pengecekan `required` maupun lolos dari pengecekan duplikat.
-  - `rules()`: Mengambil model rute `$this->route('vocabulary')` (bernilai `null` saat `store`, berisi instance `Vocabulary` saat `update`). Menetapkan validasi `pasan_word` (`required`, maks 200), `indonesian_meaning` (`required`, maks 255, plus aturan unik kombinasi), dan `source_note` (`nullable`, maks 1000).
-  - `messages()`: Menyediakan pesan error berbahasa Indonesia yang jelas pada `indonesian_meaning.unique` ketika pasangan kata dan arti yang sama sudah terdaftar di kamus.
-- **Breakdown Query & Transaksi:**
-  - `Rule::unique('vocabularies', 'indonesian_meaning')->whereNull('first_lesson_id')->where('pasan_word', $this->input('pasan_word'))->ignore($current?->id)`: Mengeksekusi query `SELECT COUNT(*)` ke tabel `vocabularies` yang dibatasi hanya pada entri kamus mandiri (`first_lesson_id IS NULL`) dengan `pasan_word` dan `indonesian_meaning` identik, sambil mengecualikan ID entri sendiri saat operasi `update`. Dengan `whereNull('first_lesson_id')`, kosakata milik materi pelajaran tidak menghalangi Admin menambahkan kata yang sama ke kamus mandiri. Tidak ada transaksi tulis pada `FormRequest` ini.
-
-#### 2. `app/Http/Controllers/Admin/DictionaryController.php`
-- **Fungsi & Tujuan:** Controller *thin* untuk pengelolaan kamus mandiri di `/admin/kamus` — menyediakan pencarian entri kamus serta mendelegasikan operasi simpan, hapus, ajukan tinjauan, dan batal tinjauan ke `DictionaryService`.
-- **Penjelasan Kode:**
-  - `__construct(private DictionaryService $dictionary)`: Menyuntikkan `DictionaryService` agar seluruh logika bisnis (penguncian status `pending_review`, reset status ke `draft` saat update, dan transisi review) tetap berada di layer service.
-  - `index(Request $request)`: Membaca dan men-`trim` parameter query `q`, memfilter entri kamus mandiri (`Vocabulary::dictionary()`), mengurutkan secara alfabetis *case-insensitive*, memproyeksikan 5 field eksplisit (`id`, `pasan_word`, `indonesian_meaning`, `source_note`, `validation_status`), lalu merender `Admin/Dictionary` bersama `filters => ['q' => $q]`.
-  - `store(SaveVocabularyRequest $request)`: Memanggil `$this->dictionary->save(null, $request->validated())` untuk menyimpan entri baru berstatus Draf.
-  - `update(SaveVocabularyRequest $request, Vocabulary $vocabulary)`: Memanggil `$this->dictionary->save($vocabulary, $request->validated())` untuk memperbarui entri dan mengembalikannya ke status Draf.
-  - `destroy(Vocabulary $vocabulary)`: Memanggil `$this->dictionary->delete($vocabulary)`.
-  - `submitReview(Vocabulary $vocabulary)` & `cancelReview(Vocabulary $vocabulary)`: Mendelegasikan pengajuan dan pembatalan tinjauan Validator ke `DictionaryService`.
-- **Breakdown Query & Transaksi:**
-  - `index()`: Memulai query dari scope `Vocabulary::dictionary()` (yang memfilter `whereNull('first_lesson_id')` agar kosakata materi pelajaran tidak tercampur). Bila `$q !== ''`, menambahkan klausa terkelompok `where(fn ($sub) => $sub->where('pasan_word', 'like', "%{$q}%")->orWhere('indonesian_meaning', 'like', "%{$q}%"))` agar operator `OR` terisolasi di dalam tanda kurung dan tidak mematahkan filter `first_lesson_id IS NULL`. Hasil `$query->get()` kemudian diurutkan dengan `sortBy(fn (Vocabulary $v) => mb_strtolower($v->pasan_word))` untuk konsistensi urutan huruf tanpa sensitivitas kapital.
-  - Seluruh query tulis (`INSERT`, `UPDATE`, `DELETE`) dan pengamanan transaksi pada `store`, `update`, `destroy`, `submitReview`, dan `cancelReview` didelegasikan sepenuhnya ke `DictionaryService`.
-
-#### 3. `resources/js/Pages/Admin/Dictionary.jsx`
+**Penjelasan Kode — `resources/js/Pages/Admin/Dictionary.jsx`**
 - **Fungsi & Tujuan:** Halaman React Panel Admin untuk mengelola entri kamus mandiri yang dikelompokkan berdasarkan huruf awal (`A`–`Z`), lengkap dengan pencarian *debounced*, form tambah/sunting sebaris, dan kontrol tombol yang mengikuti status validasi.
 - **Penjelasan Kode:**
   - **Subkomponen `EntryForm({ initial = null, onDone, onCancel = null })`:** Komponen formulir serbaguna berbasis `useForm` untuk mode tambah (`initial === null` -> `POST /admin/kamus` + `form.reset()`) maupun mode ubah (`initial` terisi -> `PUT /admin/kamus/${initial.id}`) dengan `preserveScroll: true`. Helper `field(...)` memberi atribut `id` unik berawalan `${initial?.id ?? 'new'}` agar asosiasi `<label htmlFor>` tetap valid meskipun beberapa baris dibuka untuk disunting bersamaan, serta merender pesan error validasi per kolom.
@@ -3823,14 +4750,13 @@ export default function Dictionary({ vocabularies, filters }) {
 
 ### Checkpoint Verifikasi
 
-Pastikan controller Admin bebas error sintaks dengan menjalankan:
+Pastikan seluruh berkas PHP untuk layanan, validasi, dan controller kamus Admin bebas error sintaks dengan menjalankan:
 
 ```bash
+php -l app/Services/DictionaryService.php
 php -l app/Http/Requests/Admin/SaveVocabularyRequest.php
 php -l app/Http/Controllers/Admin/DictionaryController.php
 ```
-
----
 
 ---
 
@@ -3844,10 +4770,10 @@ Setelah seluruh controller dan halaman React Admin siap, kita mengganti rute pla
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Http/Controllers/Admin/ValidatorManagementController.php` (baru)
-- `resources/js/Pages/Admin/Validators.jsx` (baru)
-- `routes/web.php` (diperbarui pada import controller Admin dan grup rute `admin.*`)
-- `tests/Feature/AdminContentManagementTest.php` (baru)
+- `app/Http/Controllers/Admin/ValidatorManagementController.php` `[BARU]`
+- `resources/js/Pages/Admin/Validators.jsx` `[BARU]`
+- `routes/web.php` `[UBAH]`
+- `tests/Feature/AdminContentManagementTest.php` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
@@ -3940,6 +4866,17 @@ class ValidatorManagementController extends Controller
     }
 }
 ```
+
+**Penjelasan Kode — `app/Http/Controllers/Admin/ValidatorManagementController.php`**
+- **Fungsi & Tujuan:** Controller Admin untuk mengelola siklus hidup akun Validator (`/admin/validators`) — mendaftar seluruh Validator, membuat akun Validator baru berbasis `username` (tanpa kewajiban `email`), serta mengaktifkan atau menonaktifkan akun Validator.
+- **Penjelasan Kode:**
+  - `index()`: Mengambil seluruh profil berperanan `UserRole::Validator` beserta data `user` terkait, mengurutkan dari yang terbaru, memproyeksikan kolom eksplisit (`id`, `full_name`, `username`, `email`, `is_active`, `created_at`), lalu merender `Admin/Validators`.
+  - `store(Request $request)`: Menormalisasi `username` (`strtolower(trim(...))`) dan `email` (diubah ke `null` jika kosong) melalui `$request->merge(...)` sebelum validasi. Memvalidasi `full_name` (maks 150), `username` (3–50 karakter, regex `/^[a-z0-9._-]+$/`, unik pada `users.username`), `email` (`nullable`, format email valid, unik pada `users.email`), dan `password` (minimal 8 karakter via `Password::min(8)`). Membuat `User` (dengan `Hash::make`) dan `Profile` (`role => UserRole::Validator`, `is_active => true`) dengan UUID yang sama.
+  - `toggleStatus(Profile $profile)`: Melakukan guard otorisasi eksplisit `if ($profile->role !== UserRole::Validator) abort(403, ...)` agar endpoint tidak dapat disalahgunakan untuk menonaktifkan akun Admin atau Pelajar. Membalik nilai boolean `is_active` dan mengembalikan flash message sesuai status baru (`diaktifkan` / `dinonaktifkan`).
+- **Breakdown Query & Transaksi:**
+  - `index()`: Menjalankan `Profile::with('user:id,username,email')->where('role', UserRole::Validator)->orderByDesc('created_at')->get()` — menggunakan proyeksi kolom terbatas pada relasi `user` sehingga `password` hash dan `remember_token` tidak ikut dimuat, serta mencegah N+1 query.
+  - `store()`: Aturan validasi menjalankan `SELECT EXISTS` untuk mengecek keunikan `username` dan `email` di tabel `users`. Kemudian di dalam `DB::transaction()`, mengeksekusi `User::create(...)` diikuti `Profile::create(['id' => $user->id, ...])` secara atomik sehingga tidak pernah tercipta baris `users` yatim tanpa `profiles`.
+  - `toggleStatus()`: Menjalankan satu query `UPDATE profiles SET is_active = ? WHERE id = ?` melalui `$profile->update(['is_active' => ! $profile->is_active])`. Perubahan ini langsung dibaca oleh middleware `EnsureUserHasRole` pada request Validator berikutnya.
 
 Selanjutnya, buat berkas `resources/js/Pages/Admin/Validators.jsx` dengan isi lengkap berikut:
 
@@ -4132,20 +5069,41 @@ export default function Validators({ validators }) {
 }
 ```
 
-Sekarang perbarui `routes/web.php`. Tambahkan statement `use` untuk controller Admin di bagian atas berkas (catatan: `AdminDictionaryController` dan grup rute `/admin/kamus` baru dibuat dan diaktifkan pada Modul 06, jadi pastikan controller kamus tersebut sudah dibuat atau tambahkan rute `/admin/kamus` saat mengerjakan Modul 06):
+**Penjelasan Kode — `resources/js/Pages/Admin/Validators.jsx`**
+- **Fungsi & Tujuan:** Antarmuka React untuk halaman Manajemen Akun Validator (`/admin/validators`), menyediakan formulir pembuatan akun Validator baru serta daftar akun lengkap dengan indikator status dan tombol toggle aktif/nonaktif.
+- **Penjelasan Kode:**
+  - Menggunakan `useForm` Inertia dengan field `full_name`, `username`, `email`, dan `password`. `handleSubmit` mengirim `POST /admin/validators` dan memanggil `reset()` pada callback `onSuccess` agar formulir kembali bersih.
+  - **Formulir Tambah Validator:** Grid 2 kolom responsif (`grid-cols-1 md:grid-cols-2`) dengan input berdimensi nyaman (`h-12`) untuk Nama Lengkap, Username, Email (opsional, tanpa atribut `required`), dan Password Awal. Setiap field menampilkan pesan error validasi server disertai ikon `AlertCircle`.
+  - **Daftar Akun Validator:** Merender `<EmptyState />` bila `validators.length === 0`. Bila ada data, merender daftar kartu berisi nama lengkap, `@username` (dan `email` bila ada), lencana status yang memadukan warna token (`bg-success-tint`/`bg-brand-tint`), ikon (`CheckCircle2`/`XCircle`), dan teks (`Aktif`/`Nonaktif`), serta tombol `TactileButton` (`min-h-11`) yang memicu `router.patch('/admin/validators/${validator.id}/toggle-status')`.
+
+Sekarang perbarui `routes/web.php` menggunakan potongan berjangkar berikut. Pertama, tambahkan daftar statement `use` untuk keenam controller Admin tepat di bagian atas `routes/web.php` sebelum `use` controller Auth:
 
 ```php
+<?php
+
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\DictionaryController as AdminDictionaryController;
 use App\Http\Controllers\Admin\LessonBuilderController;
 use App\Http\Controllers\Admin\QuizController as AdminQuizController;
 use App\Http\Controllers\Admin\UnitController;
 use App\Http\Controllers\Admin\ValidatorManagementController;
+use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\Auth\LogoutController;
+use App\Http\Controllers\Auth\RegisterController;
 ```
 
-Lalu ganti rute placeholder `/admin` dari Modul 03 pada `routes/web.php` dengan blok rute `admin.*` lengkap berikut:
+**Penjelasan Kode — `routes/web.php` (Impor Controller Admin)**
+- **Fungsi & Tujuan:** Mendaftarkan seluruh controller Panel Admin ke `routes/web.php` tanpa bentrok nama dengan controller milik Pelajar.
+- **Penjelasan Kode:**
+  - Mengimpor 6 controller Admin (`DashboardController`, `DictionaryController` dengan alias `AdminDictionaryController`, `LessonBuilderController`, `QuizController` dengan alias `AdminQuizController`, `UnitController`, dan `ValidatorManagementController`). Pemberian alias mencegah tabrakan nama kelas dengan `Learner\DictionaryController` dan `Learner\QuizController`.
+
+Selanjutnya, cari grup rute placeholder `admin.*` dari Modul 03 pada `routes/web.php` (di antara grup rute `validator.*` dan grup rute `preview.*`), lalu ganti blok `Route::middleware(['auth', 'role:admin'])...` tersebut dengan definisi rute lengkap berikut:
 
 ```php
+    // ... akhir grup rute validator.*
+    Route::get('/', fn () => response('Validator Queue Placeholder'))->name('queue');
+});
+
 Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/units', [UnitController::class, 'index'])->name('units.index');
@@ -4190,7 +5148,23 @@ Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')->grou
     Route::post('/kamus/{vocabulary}/submit-review', [AdminDictionaryController::class, 'submitReview'])->name('dictionary.submit-review');
     Route::post('/kamus/{vocabulary}/cancel-review', [AdminDictionaryController::class, 'cancelReview'])->name('dictionary.cancel-review');
 });
+
+Route::middleware(['auth', 'role:admin,validator'])->prefix('preview')->name('preview.')->group(function () {
+    Route::get('/', fn () => response('Preview Path Placeholder'))->name('path');
+});
 ```
+
+**Penjelasan Kode — `routes/web.php` (Grup Rute `admin.*`)**
+- **Fungsi & Tujuan:** Menggantikan rute placeholder `/admin` dari Modul 03 dengan definisi lengkap seluruh endpoint Panel Admin di bawah satu grup rute terproteksi.
+- **Penjelasan Kode:**
+  - **Grup Rute `admin.*`:** Dibungkus `Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')` sehingga seluruh 33 rute di dalamnya otomatis terproteksi autentikasi, peran `admin`, dan status akun aktif (`is_active`) di server:
+    - Dasbor: `GET /admin` (`admin.dashboard`).
+    - Kurikulum & Bagian: CRUD `units` (`index`, `store`, `update`, `destroy`) dan tambah/hapus pelajaran (`units/{unit}/lessons`, `lessons/{lesson}`).
+    - LessonBuilder: `edit`/`update` pelajaran, CRUD + `PATCH reorder` aktivitas, `PUT` materi aktivitas, CRUD soal latihan (`activities/{activity}/questions`, `lesson-questions/{question}`), serta aksi siklus validasi (`submit-review`, `cancel-review`, `publish`).
+    - Kuis Bagian: `GET /admin/quizzes`, `POST .../questions/import` (ditempatkan sebelum rute `questions` umum), CRUD soal kuis (`quizzes/{quiz}/questions`, `quiz-questions/{question}`), serta aksi siklus validasi kuis.
+    - Validator: `GET`/`POST /admin/validators` dan `PATCH /admin/validators/{profile}/toggle-status`.
+    - Kamus Mandiri: CRUD `/admin/kamus` beserta `submit-review` dan `cancel-review`.
+- **Breakdown Query & Transaksi:** Tidak ada query langsung pada definisi rute; seluruh permintaan ke grup `/admin/*` melewati middleware `auth` dan `EnsureUserHasRole` (`role:admin`) sebelum menyentuh controller, lalu menggunakan *route model binding* Laravel untuk mengikat parameter `{unit}`, `{lesson}`, `{activity}`, `{question}`, `{quiz}`, `{profile}`, dan `{vocabulary}`.
 
 Selanjutnya, buat berkas pengujian `tests/Feature/AdminContentManagementTest.php` dengan isi lengkap berikut:
 
@@ -4629,39 +5603,7 @@ test('admin can update unit title and description, rejects empty title, and bloc
 });
 ```
 
-### Bedah Kode Penting
-
-#### 1. `app/Http/Controllers/Admin/ValidatorManagementController.php`
-- **Fungsi & Tujuan:** Controller Admin untuk mengelola siklus hidup akun Validator (`/admin/validators`) — mendaftar seluruh Validator, membuat akun Validator baru berbasis `username` (tanpa kewajiban `email`), serta mengaktifkan atau menonaktifkan akun Validator.
-- **Penjelasan Kode:**
-  - `index()`: Mengambil seluruh profil berperanan `UserRole::Validator` beserta data `user` terkait, mengurutkan dari yang terbaru, memproyeksikan kolom eksplisit (`id`, `full_name`, `username`, `email`, `is_active`, `created_at`), lalu merender `Admin/Validators`.
-  - `store(Request $request)`: Menormalisasi `username` (`strtolower(trim(...))`) dan `email` (diubah ke `null` jika kosong) melalui `$request->merge(...)` sebelum validasi. Memvalidasi `full_name` (maks 150), `username` (3–50 karakter, regex `/^[a-z0-9._-]+$/`, unik pada `users.username`), `email` (`nullable`, format email valid, unik pada `users.email`), dan `password` (minimal 8 karakter via `Password::min(8)`). Membuat `User` (dengan `Hash::make`) dan `Profile` (`role => UserRole::Validator`, `is_active => true`) dengan UUID yang sama.
-  - `toggleStatus(Profile $profile)`: Melakukan guard otorisasi eksplisit `if ($profile->role !== UserRole::Validator) abort(403, ...)` agar endpoint tidak dapat disalahgunakan untuk menonaktifkan akun Admin atau Pelajar. Membalik nilai boolean `is_active` dan mengembalikan flash message sesuai status baru (`diaktifkan` / `dinonaktifkan`).
-- **Breakdown Query & Transaksi:**
-  - `index()`: Menjalankan `Profile::with('user:id,username,email')->where('role', UserRole::Validator)->orderByDesc('created_at')->get()` — menggunakan proyeksi kolom terbatas pada relasi `user` sehingga `password` hash dan `remember_token` tidak ikut dimuat, serta mencegah N+1 query.
-  - `store()`: Aturan validasi menjalankan `SELECT EXISTS` untuk mengecek keunikan `username` dan `email` di tabel `users`. Kemudian di dalam `DB::transaction()`, mengeksekusi `User::create(...)` diikuti `Profile::create(['id' => $user->id, ...])` secara atomik sehingga tidak pernah tercipta baris `users` yatim tanpa `profiles`.
-  - `toggleStatus()`: Menjalankan satu query `UPDATE profiles SET is_active = ? WHERE id = ?` melalui `$profile->update(['is_active' => ! $profile->is_active])`. Perubahan ini langsung dibaca oleh middleware `EnsureUserHasRole` pada request Validator berikutnya.
-
-#### 2. `resources/js/Pages/Admin/Validators.jsx`
-- **Fungsi & Tujuan:** Antarmuka React untuk halaman Manajemen Akun Validator (`/admin/validators`), menyediakan formulir pembuatan akun Validator baru serta daftar akun lengkap dengan indikator status dan tombol toggle aktif/nonaktif.
-- **Penjelasan Kode:**
-  - Menggunakan `useForm` Inertia dengan field `full_name`, `username`, `email`, dan `password`. `handleSubmit` mengirim `POST /admin/validators` dan memanggil `reset()` pada callback `onSuccess` agar formulir kembali bersih.
-  - **Formulir Tambah Validator:** Grid 2 kolom responsif (`grid-cols-1 md:grid-cols-2`) dengan input berdimensi nyaman (`h-12`) untuk Nama Lengkap, Username, Email (opsional, tanpa atribut `required`), dan Password Awal. Setiap field menampilkan pesan error validasi server disertai ikon `AlertCircle`.
-  - **Daftar Akun Validator:** Merender `<EmptyState />` bila `validators.length === 0`. Bila ada data, merender daftar kartu berisi nama lengkap, `@username` (dan `email` bila ada), lencana status yang memadukan warna token (`bg-success-tint`/`bg-brand-tint`), ikon (`CheckCircle2`/`XCircle`), dan teks (`Aktif`/`Nonaktif`), serta tombol `TactileButton` (`min-h-11`) yang memicu `router.patch('/admin/validators/${validator.id}/toggle-status')`.
-
-#### 3. `routes/web.php`
-- **Fungsi & Tujuan:** Menggantikan rute placeholder `/admin` dari Modul 03 dengan definisi lengkap seluruh endpoint Panel Admin di bawah satu grup rute terproteksi.
-- **Penjelasan Kode:**
-  - **Import Controller:** Mengimpor 6 controller Admin (`DashboardController`, `AdminDictionaryController` sebagai alias `DictionaryController`, `LessonBuilderController`, `AdminQuizController` sebagai alias `QuizController`, `UnitController`, dan `ValidatorManagementController`) agar tidak bentrok nama dengan controller Learner.
-  - **Grup Rute `admin.*`:** Dibungkus `Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')` sehingga seluruh 33 rute di dalamnya otomatis terproteksi autentikasi, peran `admin`, dan status akun aktif (`is_active`) di server:
-    - Dasbor: `GET /admin` (`admin.dashboard`).
-    - Kurikulum & Bagian: CRUD `units` (`index`, `store`, `update`, `destroy`) dan tambah/hapus pelajaran (`units/{unit}/lessons`, `lessons/{lesson}`).
-    - LessonBuilder: `edit`/`update` pelajaran, CRUD + `PATCH reorder` aktivitas, `PUT` materi aktivitas, CRUD soal latihan (`activities/{activity}/questions`, `lesson-questions/{question}`), serta aksi siklus validasi (`submit-review`, `cancel-review`, `publish`).
-    - Kuis Bagian: `GET /admin/quizzes`, `POST .../questions/import` (ditempatkan sebelum rute `questions` umum), CRUD soal kuis (`quizzes/{quiz}/questions`, `quiz-questions/{question}`), serta aksi siklus validasi kuis.
-    - Validator: `GET`/`POST /admin/validators` dan `PATCH /admin/validators/{profile}/toggle-status`.
-    - Kamus Mandiri: CRUD `/admin/kamus` beserta `submit-review` dan `cancel-review`.
-
-#### 4. `tests/Feature/AdminContentManagementTest.php`
+**Penjelasan Kode — `tests/Feature/AdminContentManagementTest.php`**
 - **Fungsi & Tujuan:** Rangkaian tes fitur Pest end-to-end untuk memverifikasi seluruh kontrak perilaku Panel Admin, integritas validasi soal, penguncian status, auto-versioning, re-indexing urutan, serta RBAC di sisi server.
 - **Penjelasan Kode:**
   - **Test 1 (`admin can build lesson activities, reorder them, manage validators, and version published edits`):** Menjalankan seeder awal, masuk sebagai `admin`, menambah 2 aktivitas (`material` dan `exercise`), membalik urutan via `PATCH .../reorder` dan memverifikasi `order_number` berubah (`1` dan `2`), menambah soal pilihan ganda, mengubah status pelajaran ke `Published` lalu menyunting metadata untuk membuktikan `content_version` naik menjadi `2` dan status kembali ke `Draft`. Dilanjutkan membuat akun Validator tanpa email (`email` bernilai `null`, `is_active` bernilai `true`) lalu memverifikasi `toggle-status` mengubah `is_active` menjadi `false`.
@@ -4685,8 +5627,6 @@ npm run build
 ```
 
 Pastikan seluruh test case pada `AdminContentManagementTest` lulus tanpa error dan `npm run build` selesai membangun bundle produksi Vite.
-
----
 
 ---
 

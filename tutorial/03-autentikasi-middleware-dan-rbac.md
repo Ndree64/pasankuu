@@ -2,34 +2,33 @@
 
 # Modul 03: Autentikasi, Middleware, dan RBAC
 
-Modul ini membangun gerbang masuk dan lapisan otorisasi Pasanku secara menyeluruh: berbagi konteks autentikasi dan flash message melalui Inertia, menegakkan kontrol akses berbasis peran (*Role-Based Access Control* / RBAC) di server beserta pemeriksaan status aktif akun, mendefinisikan empat Policy otorisasi, membangun halaman landing publik serta alur registrasi, login multi-identitas (username dan email), dan logout, lalu memverifikasi seluruhnya dengan suite `AuthAndRbacTest`.
+Modul ini membangun gerbang masuk dan lapisan otorisasi dasar Pasanku secara menyeluruh: berbagi konteks autentikasi dan pesan flash dasar melalui Inertia (`HandleInertiaRequests` v1), menegakkan kontrol akses berbasis peran (*Role-Based Access Control* / RBAC) di server beserta pemeriksaan status aktif akun (`EnsureUserHasRole`), membangun halaman landing publik serta alur registrasi, login multi-identitas (username dan email), dan logout, lalu memverifikasi seluruhnya dengan rute awal `routes/web.php` dan suite `AuthAndRbacTest`. *(Catatan: keempat Policy otorisasi domain akan ditambahkan tepat saat fitur Admin dan Validator dibangun pada Modul 08 dan Modul 09.)*
 
 ---
 
-## Task 3.1: Konfigurasi `HandleInertiaRequests`, `EnsureUserHasRole`, dan `bootstrap/app.php`
+## Task 3.1: Konfigurasi `HandleInertiaRequests` (v1), `EnsureUserHasRole`, dan `bootstrap/app.php`
 
 ### Tujuan dan Konsep
 
-Pada arsitektur monolit Laravel + Inertia.js, frontend React menerima data global (seperti informasi user yang sedang login, role, total XP, dan pesan flash sesi) melalui middleware `HandleInertiaRequests`. Setiap request halaman akan otomatis membawa objek `auth.user` dan `flash` tanpa perlu dikirim ulang dari masing-masing controller.
+Pada arsitektur monolit Laravel + Inertia.js, frontend React menerima data global (seperti informasi user yang sedang login, role, dan pesan flash sesi) melalui middleware `HandleInertiaRequests`. Pada versi awal (v1) di Modul 03, `HandleInertiaRequests` hanya membagikan `auth.user` (tanpa `total_xp`) serta kunci `flash` dasar (`success` dan `error`). Nantinya, `lesson_feedback` dan `lesson_result` akan ditambahkan di Modul 05, `quiz_result` di Modul 06, `total_xp` di Modul 07, dan `preview_result` di Modul 09.
 
 Sementara itu, perlindungan akses antar-peran (*admin*, *validator*, *learner*) tidak boleh hanya mengandalkan penyembunyian menu di UI. Laravel menegakkan RBAC di sisi server melalui middleware `EnsureUserHasRole` (didaftarkan dengan alias `role`), yang memeriksa apakah user memiliki profil aktif (`is_active = true`) dan apakah `role` pada profilnya termasuk dalam daftar peran yang diizinkan pada rute tersebut.
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Http/Middleware/HandleInertiaRequests.php`
-- `app/Http/Middleware/EnsureUserHasRole.php`
-- `bootstrap/app.php`
+- `app/Http/Middleware/HandleInertiaRequests.php` `[BARU]` *(v1: `auth` & `flash` dasar; akan diperluas di Modul 05, 06, 07, dan 09)*
+- `app/Http/Middleware/EnsureUserHasRole.php` `[BARU]`
+- `bootstrap/app.php` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
-#### 1. `app/Http/Middleware/HandleInertiaRequests.php`
+#### 1. `app/Http/Middleware/HandleInertiaRequests.php` `[BARU]`
 
 ```php
 <?php
 
 namespace App\Http\Middleware;
 
-use App\Models\XpTransaction;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -57,23 +56,28 @@ class HandleInertiaRequests extends Middleware
                     'full_name' => $profile->full_name,
                     'role' => $profile->role->value,
                     'is_active' => $profile->is_active,
-                    'total_xp' => (int) XpTransaction::where('user_id', $profile->id)->sum('xp_amount'),
                 ] : null,
             ],
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),
-                'lesson_feedback' => fn () => $request->session()->get('lesson_feedback'),
-                'lesson_result' => fn () => $request->session()->get('lesson_result'),
-                'quiz_result' => fn () => $request->session()->get('quiz_result'),
-                'preview_result' => fn () => $request->session()->get('preview_result'),
             ],
         ];
     }
 }
 ```
 
-#### 2. `app/Http/Middleware/EnsureUserHasRole.php`
+**Penjelasan Kode — `app/Http/Middleware/HandleInertiaRequests.php` (v1)**
+- **Fungsi & Tujuan:** Menjadi middleware jembatan Inertia.js versi awal yang menyuntikkan *shared props* global (`auth.user` dan `flash` dasar) ke seluruh halaman React secara otomatis pada setiap permintaan web.
+- **Penjelasan Kode:**
+  - Properti `$rootView = 'app'` mengarahkan Inertia memakai template root `resources/views/app.blade.php`; method `version()` mewarisi deteksi versi aset bawaan Inertia agar halaman otomatis dimuat ulang saat bundel Vite berubah.
+  - Pada v1 ini, `auth.user` hanya mengirim kolom identitas inti (`id`, `username`, `email`, `full_name`, `role` sebagai string `$profile->role->value`, dan `is_active`). `total_xp` belum disertakan karena `GamificationService` dan sistem XP baru diintegrasikan pada Modul 07.
+  - Kunci `flash` sementara hanya berisi `success` dan `error` yang dibungkus dalam *closure* `fn () => $request->session()->get(...)` agar dievaluasi secara *lazy* hanya ketika respons Inertia benar-benar dirender.
+- **Breakdown Query & Transaksi:**
+  - `$request->user()?->loadMissing('profile')`: memuat relasi `profile` (`SELECT * FROM profiles WHERE id = ? LIMIT 1`) hanya jika belum dimuat di request ini, sehingga mencegah query duplikat.
+  - **Keamanan Payload:** Proyeksi kolom eksplisit pada array `'user'` memastikan kolom sensitif di tabel `users` seperti `password` dan `remember_token` tidak pernah ikut terserialisasi ke payload JSON `data-page` di browser.
+
+#### 2. `app/Http/Middleware/EnsureUserHasRole.php` `[BARU]`
 
 ```php
 <?php
@@ -111,7 +115,17 @@ class EnsureUserHasRole
 }
 ```
 
-#### 3. `bootstrap/app.php`
+**Penjelasan Kode — `app/Http/Middleware/EnsureUserHasRole.php`**
+- **Fungsi & Tujuan:** Menegakkan kontrol akses berbasis peran (RBAC) dan status aktif akun di sisi server sehingga akses lintas peran atau akun yang dinonaktifkan selalu diblokir sebelum mencapai controller.
+- **Penjelasan Kode:**
+  - Signature `handle(Request $request, Closure $next, string ...$roles)` memanfaatkan parameter variadik `...$roles` agar satu middleware bisa menerima satu peran (`role:admin`) maupun banyak peran sekaligus (`role:admin,validator` pada rute `/preview`).
+  - Jika `$request->user()` kosong, middleware langsung mengarahkan ke rute `login`.
+  - Jika `$profile` tidak ada atau `! $profile->is_active`, middleware langsung mengeksekusi pencabutan sesi penuh (`Auth::logout()`, `$request->session()->invalidate()`, `$request->session()->regenerateToken()`) lalu menghentikan permintaan dengan `abort(403, 'Akun Anda tidak aktif.')`. Mekanisme ini memastikan Validator yang dinonaktifkan Admin langsung terputus pada request berikutnya tanpa menunggu sesi kedaluwarsa.
+  - Pemeriksaan `! in_array($profile->role->value, $roles, true)` memakai perbandingan ketat (`strict: true`) dan mengembalikan HTTP `403` untuk setiap percobaan akses silang peran.
+- **Breakdown Query & Transaksi:**
+  - `$profile = $user->profile`: mengambil baris profil 1-ke-1 dari tabel `profiles` (atau memakai relasi yang sudah di-cache oleh `HandleInertiaRequests` / instance `$user`) guna memverifikasi kolom `is_active` dan `role` langsung terhadap state database terkini.
+
+#### 3. `bootstrap/app.php` `[BARU]`
 
 ```php
 <?php
@@ -145,29 +159,7 @@ return Application::configure(basePath: dirname(__DIR__))
     })->create();
 ```
 
-### Bedah Kode Penting
-
-#### 1. `app/Http/Middleware/HandleInertiaRequests.php`
-- **Fungsi & Tujuan:** Menjadi middleware jembatan Inertia.js yang menyuntikkan *shared props* global (`auth.user` dan `flash`) ke seluruh halaman React secara otomatis pada setiap permintaan web.
-- **Penjelasan Kode:**
-  - Properti `$rootView = 'app'` mengarahkan Inertia memakai template root `resources/views/app.blade.php`; method `version()` mewarisi deteksi versi aset bawaan Inertia agar halaman otomatis dimuat ulang saat bundel Vite berubah.
-  - Di `share(Request $request)`, data `auth.user` hanya dikirim bila `$user` dan `$profile` keduanya ada, dengan proyeksi kolom eksplisit (`id`, `username`, `email`, `full_name`, `role` sebagai string `$profile->role->value`, `is_active`, dan `total_xp`). Proyeksi eksplisit mencegah kolom sensitif seperti `password` atau `remember_token` ikut bocor ke payload `data-page`.
-  - Seluruh kunci `flash` (`success`, `error`, `lesson_feedback`, `lesson_result`, `quiz_result`, `preview_result`) dibungkus dalam *closure* `fn () => $request->session()->get(...)` agar dievaluasi secara *lazy* hanya ketika respons Inertia benar-benar dirender.
-- **Breakdown Query & Database:**
-  - `$request->user()?->loadMissing('profile')`: memuat relasi `profile` hanya jika belum dimuat di request ini, sehingga menghindari query duplikat (`SELECT * FROM profiles WHERE id = ? LIMIT 1`).
-  - `(int) XpTransaction::where('user_id', $profile->id)->sum('xp_amount')`: menjalankan agregasi `SELECT SUM(xp_amount) FROM xp_transactions WHERE user_id = ?` untuk menghitung total XP langsung dari buku besar transaksi (`xp_transactions`), menjamin angka XP di header/sidebar selalu akurat dan tidak pernah menyimpang dari sumber kebenaran database.
-
-#### 2. `app/Http/Middleware/EnsureUserHasRole.php`
-- **Fungsi & Tujuan:** Menegakkan kontrol akses berbasis peran (RBAC) dan status aktif akun di sisi server sehingga akses lintas peran atau akun yang dinonaktifkan selalu diblokir sebelum mencapai controller.
-- **Penjelasan Kode:**
-  - Signature `handle(Request $request, Closure $next, string ...$roles)` memanfaatkan parameter variadik `...$roles` agar satu middleware bisa menerima satu peran (`role:admin`) maupun banyak peran sekaligus (`role:admin,validator` pada rute `/preview`).
-  - Jika `$request->user()` kosong, middleware langsung mengarahkan ke rute `login`.
-  - Jika `$profile` tidak ada atau `! $profile->is_active`, middleware langsung mengeksekusi pencabutan sesi penuh (`Auth::logout()`, `$request->session()->invalidate()`, `$request->session()->regenerateToken()`) lalu menghentikan permintaan dengan `abort(403, 'Akun Anda tidak aktif.')`. Mekanisme ini memastikan Validator yang dinonaktifkan Admin langsung terputus pada request berikutnya tanpa menunggu sesi kedaluwarsa.
-  - Pemeriksaan `! in_array($profile->role->value, $roles, true)` memakai perbandingan ketat (`strict: true`) dan mengembalikan HTTP `403` untuk setiap percobaan akses silang peran.
-- **Breakdown Query & Database:**
-  - `$profile = $user->profile`: mengambil baris profil 1-ke-1 dari tabel `profiles` (atau memakai relasi yang sudah di-cache pada instance `$user`) guna memverifikasi kolom `is_active` dan `role` langsung terhadap state database terkini.
-
-#### 3. `bootstrap/app.php`
+**Penjelasan Kode — `bootstrap/app.php`**
 - **Fungsi & Tujuan:** Menjadi titik konfigurasi inti aplikasi Laravel 13 untuk mendaftarkan rute, middleware web, alias middleware RBAC, dan format penanganan pengecualian.
 - **Penjelasan Kode:**
   - `withRouting(...)` menghubungkan `routes/web.php`, `routes/console.php`, dan endpoint pengecekan kesehatan `/up`.
@@ -186,152 +178,7 @@ php -l bootstrap/app.php
 
 ---
 
-## Task 3.2: Membuat 4 Policy Otorisasi
-
-### Tujuan dan Konsep
-
-Selain middleware rute per peran, controller di Pasanku juga memanfaatkan Laravel Policy untuk memverifikasi izin aksi pada level domain (misalnya pengelolaan lesson, pengelolaan kuis, proses review validator, manajemen akun validator, serta akses Mode Pratinjau `/preview`). Laravel secara otomatis melakukan auto-discovery untuk class Policy di direktori `app/Policies/` yang berpasangan dengan modelnya, atau bisa dipanggil langsung lewat `Gate::authorize` / `$this->authorize`.
-
-Keempat Policy berikut memastikan hanya user dengan profil aktif (`is_active = true`) dan `UserRole` yang sesuai yang dapat menjalankan operasi sensitif.
-
-### Berkas yang Dibuat atau Diubah
-
-- `app/Policies/LessonPolicy.php`
-- `app/Policies/QuizPolicy.php`
-- `app/Policies/ReviewPolicy.php`
-- `app/Policies/ValidatorPolicy.php`
-
-### Langkah dan Kode Lengkap
-
-Buat direktori `app/Policies/` jika belum ada, lalu buat empat file Policy berikut.
-
-#### 1. `app/Policies/LessonPolicy.php`
-
-```php
-<?php
-
-namespace App\Policies;
-
-use App\Enums\UserRole;
-use App\Models\User;
-
-class LessonPolicy
-{
-    public function manage(User $user): bool
-    {
-        return $user->profile?->is_active && $user->profile->role === UserRole::Admin;
-    }
-
-    public function preview(User $user): bool
-    {
-        return $user->profile?->is_active
-            && in_array($user->profile->role, [UserRole::Admin, UserRole::Validator], true);
-    }
-}
-```
-
-#### 2. `app/Policies/QuizPolicy.php`
-
-```php
-<?php
-
-namespace App\Policies;
-
-use App\Enums\UserRole;
-use App\Models\User;
-
-class QuizPolicy
-{
-    public function manage(User $user): bool
-    {
-        return $user->profile?->is_active && $user->profile->role === UserRole::Admin;
-    }
-
-    public function preview(User $user): bool
-    {
-        return $user->profile?->is_active
-            && in_array($user->profile->role, [UserRole::Admin, UserRole::Validator], true);
-    }
-}
-```
-
-#### 3. `app/Policies/ReviewPolicy.php`
-
-```php
-<?php
-
-namespace App\Policies;
-
-use App\Enums\UserRole;
-use App\Models\User;
-
-class ReviewPolicy
-{
-    public function review(User $user): bool
-    {
-        return $user->profile?->is_active && $user->profile->role === UserRole::Validator;
-    }
-}
-```
-
-#### 4. `app/Policies/ValidatorPolicy.php`
-
-```php
-<?php
-
-namespace App\Policies;
-
-use App\Enums\UserRole;
-use App\Models\User;
-
-class ValidatorPolicy
-{
-    public function manage(User $user): bool
-    {
-        return $user->profile?->is_active && $user->profile->role === UserRole::Admin;
-    }
-}
-```
-
-### Bedah Kode Penting
-
-#### 1. `app/Policies/LessonPolicy.php`
-- **Fungsi & Tujuan:** Mengatur otorisasi level domain untuk pengelolaan konten pelajaran (CRUD, kirim tinjauan, terbitkan) dan akses pratinjau pelajaran.
-- **Penjelasan Kode:**
-  - Method `manage(User $user): bool` mengizinkan aksi hanya jika `$user->profile?->is_active` bernilai benar dan `$user->profile->role === UserRole::Admin` (menggunakan Enum `UserRole` dengan perbandingan ketat `===`, bukan string mentah).
-  - Method `preview(User $user): bool` mengizinkan `UserRole::Admin` dan `UserRole::Validator` aktif melalui `in_array(..., true)` untuk mengakses Mode Pratinjau `/preview`, sambil tetap menolak `Learner` atau akun nonaktif.
-  - Operator null-safe `?->` mencegah galat fatal apabila objek `User` belum memiliki baris relasi `profile`.
-
-#### 2. `app/Policies/QuizPolicy.php`
-- **Fungsi & Tujuan:** Mengatur otorisasi level domain untuk pengelolaan kuis unit beserta soalnya serta pratinjau kuis di `/preview`.
-- **Penjelasan Kode:**
-  - Method `manage(User $user): bool` membatasi pembuatan, pengeditan, dan publikasi kuis khusus bagi `UserRole::Admin` yang aktif (`is_active = true`), mencegah Validator mengubah atau menerbitkan kuis.
-  - Method `preview(User $user): bool` membuka akses pratinjau kuis tanpa penyimpanan progres untuk `UserRole::Admin` dan `UserRole::Validator` yang aktif.
-
-#### 3. `app/Policies/ReviewPolicy.php`
-- **Fungsi & Tujuan:** Menegakkan pemisahan wewenang (*separation of duties*) pada proses validasi konten agar hanya Validator yang boleh menyetujui atau meminta revisi materi/kuis.
-- **Penjelasan Kode:**
-  - Method `review(User $user): bool` memeriksa `$user->profile?->is_active && $user->profile->role === UserRole::Validator`. Admin sengaja tidak diizinkan di sini sehingga Admin tidak pernah dapat menyetujui konten buatannya sendiri.
-
-#### 4. `app/Policies/ValidatorPolicy.php`
-- **Fungsi & Tujuan:** Melindungi operasi manajemen akun Validator (membuat akun Validator baru, menonaktifkan/mengaktifkan kembali, mereset akses).
-- **Penjelasan Kode:**
-  - Method `manage(User $user): bool` hanya mengembalikan `true` bagi `UserRole::Admin` dengan profil aktif (`$user->profile?->is_active`), memastikan Validator maupun Learner tidak bisa memodifikasi akun Validator lain.
-
-### Checkpoint Verifikasi
-
-Verifikasi sintaks PHP keempat berkas Policy:
-
-```bash
-php -l app/Policies/LessonPolicy.php
-php -l app/Policies/QuizPolicy.php
-php -l app/Policies/ReviewPolicy.php
-php -l app/Policies/ValidatorPolicy.php
-```
-
----
-
-## Task 3.3: Membangun Halaman Landing Publik (`WelcomeController` dan `Welcome.jsx`)
+## Task 3.2: Membangun Halaman Landing Publik (`WelcomeController` dan `Welcome.jsx`)
 
 ### Tujuan dan Konsep
 
@@ -341,12 +188,12 @@ Dari sisi tampilan, `Welcome.jsx` memakai `GuestLayout`, token warna desain (`bg
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Http/Controllers/WelcomeController.php`
-- `resources/js/Pages/Welcome.jsx`
+- `app/Http/Controllers/WelcomeController.php` `[BARU]`
+- `resources/js/Pages/Welcome.jsx` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
-#### 1. `app/Http/Controllers/WelcomeController.php`
+#### 1. `app/Http/Controllers/WelcomeController.php` `[BARU]`
 
 ```php
 <?php
@@ -365,7 +212,12 @@ class WelcomeController extends Controller
 }
 ```
 
-#### 2. `resources/js/Pages/Welcome.jsx`
+**Penjelasan Kode — `app/Http/Controllers/WelcomeController.php`**
+- **Fungsi & Tujuan:** Menjadi *thin controller* untuk rute publik `/` yang langsung merender halaman depan `Welcome` melalui Inertia.js.
+- **Penjelasan Kode:**
+  - Method `index(): Response` hanya memanggil `Inertia::render('Welcome')` tanpa query database tambahan karena status login (`auth.user`) sudah otomatis disuntikkan oleh `HandleInertiaRequests`.
+
+#### 2. `resources/js/Pages/Welcome.jsx` `[BARU]`
 
 ```jsx
 import React from 'react';
@@ -475,14 +327,7 @@ export default function Welcome() {
 }
 ```
 
-### Bedah Kode Penting
-
-#### 1. `app/Http/Controllers/WelcomeController.php`
-- **Fungsi & Tujuan:** Menjadi *thin controller* untuk rute publik `/` yang langsung merender halaman depan `Welcome` melalui Inertia.js.
-- **Penjelasan Kode:**
-  - Method `index(): Response` hanya memanggil `Inertia::render('Welcome')` tanpa query database tambahan karena status login (`auth.user`) sudah otomatis disuntikkan oleh `HandleInertiaRequests`.
-
-#### 2. `resources/js/Pages/Welcome.jsx`
+**Penjelasan Kode — `resources/js/Pages/Welcome.jsx`**
 - **Fungsi & Tujuan:** Menampilkan etalase publik PASANKU yang memperkenalkan alur belajar Bahasa Pasan sekaligus mengarahkan pengunjung ke registrasi, login, atau dasbor perannya masing-masing.
 - **Penjelasan Kode:**
   - Membaca `const { auth } = usePage().props` dan `const user = auth?.user` untuk mengganti blok CTA secara kondisional: jika sudah login tampil satu `TactileButton` "Lanjutkan sebagai `{user.full_name}`" menuju `/${user.role}`; jika tamu tampil dua tombol sejajar (`MULAI BELAJAR` ke `/register` dan `SUDAH PUNYA AKUN` ke `/login`).
@@ -499,7 +344,7 @@ php -l app/Http/Controllers/WelcomeController.php
 
 ---
 
-## Task 3.4: Membangun Fitur Registrasi Learner dan Pembukaan Otomatis Bagian 1
+## Task 3.3: Membangun Fitur Registrasi Learner dan Pembukaan Otomatis Bagian 1
 
 ### Tujuan dan Konsep
 
@@ -510,13 +355,13 @@ Pendaftaran publik di `/register` dikhususkan hanya untuk peran `learner`. Sesua
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Http/Requests/Auth/RegisterRequest.php`
-- `app/Http/Controllers/Auth/RegisterController.php`
-- `resources/js/Pages/Auth/Register.jsx`
+- `app/Http/Requests/Auth/RegisterRequest.php` `[BARU]`
+- `app/Http/Controllers/Auth/RegisterController.php` `[BARU]`
+- `resources/js/Pages/Auth/Register.jsx` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
-#### 1. `app/Http/Requests/Auth/RegisterRequest.php`
+#### 1. `app/Http/Requests/Auth/RegisterRequest.php` `[BARU]`
 
 ```php
 <?php
@@ -544,7 +389,16 @@ class RegisterRequest extends FormRequest
 }
 ```
 
-#### 2. `app/Http/Controllers/Auth/RegisterController.php`
+**Penjelasan Kode — `app/Http/Requests/Auth/RegisterRequest.php`**
+- **Fungsi & Tujuan:** Memvalidasi payload pendaftaran publik di lapisan batas kepercayaan sebelum data diproses oleh `RegisterController`.
+- **Penjelasan Kode:**
+  - `authorize()` mengembalikan `true` karena rute ini memang terbuka untuk pengunjung tamu (`guest`).
+  - `rules()` mewajibkan `full_name` (string maks. 150 karakter), `email` (format email valid, maks. 255 karakter), dan `password` (minimal 8 karakter lewat `Password::min(8)` serta cocok dengan `password_confirmation` lewat `confirmed`).
+  - Field `role` sengaja tidak dimasukkan ke `rules()` sehingga tidak pernah diterima atau diteruskan sebagai input yang sah.
+- **Breakdown Query & Transaksi:**
+  - Aturan `'unique:users,email'` memicu query validasi `SELECT COUNT(*) FROM users WHERE email = ?` di server sebelum transaksi berjalan, mencegah pendaftaran email duplikat sebelum menyentuh constraint unik database.
+
+#### 2. `app/Http/Controllers/Auth/RegisterController.php` `[BARU]`
 
 ```php
 <?php
@@ -609,7 +463,19 @@ class RegisterController extends Controller
 }
 ```
 
-#### 3. `resources/js/Pages/Auth/Register.jsx`
+**Penjelasan Kode — `app/Http/Controllers/Auth/RegisterController.php`**
+- **Fungsi & Tujuan:** Menangani tampilan form registrasi (`create`) serta pembuatan akun Pelajar baru lengkap dengan profil dan pembukaan otomatis Bagian 1 (`store`).
+- **Penjelasan Kode:**
+  - `create()` merender komponen Inertia `Auth/Register`.
+  - Di `store(RegisterRequest $request)`, email dinormalisasi huruf kecil (`->lower()`) agar tidak terjadi duplikasi akibat perbedaan kapitalisasi, `full_name` dibersihkan spasi berlebih (`->trim()`), dan password di-hash eksplisit dengan `Hash::make(...)`.
+  - Setelah transaksi selesai, `Auth::login($user)` memulai sesi autentikasi, `$request->session()->regenerate()` meregenerasi ID sesi untuk mencegah serangan *session fixation*, lalu mengarahkan ke `route('learner.home')`.
+- **Breakdown Query & Transaksi:**
+  - **`DB::transaction(function () { ... })`:** Membungkus seluruh proses `INSERT` ke `users`, `profiles`, dan `unit_unlocks` dalam satu transaksi atomik. Jika salah satu langkah gagal, seluruh perubahan di-rollback sehingga tidak pernah ada akun tanpa profil atau tanpa akses Bagian 1.
+  - **`User::create([...])` & `Profile::create([...])`:** Membuat baris akun dan profil 1-ke-1 (`'id' => $user->id`) dengan `'role' => UserRole::Learner` dan `'is_active' => true` yang di-hardcode di server. Upaya manipulasi payload (mis. mengirim `role: "admin"`) diabaikan total.
+  - **`Unit::where('order_number', 1)->first()`:** Mencari Bagian pertama kurikulum berdasarkan urutan (`order_number = 1`); pengecekan `if ($unitOne)` menjaga registrasi tidak gagal pada skenario pengujian terisolasi yang belum menjalankan seeder kurikulum.
+  - **`UnitUnlock::firstOrCreate(['user_id' => $profile->id, 'unit_id' => $unitOne->id], ['unlocked_at' => now()])`:** Memastikan pembukaan Bagian 1 bersifat idempoten—memeriksa keberadaan baris terlebih dahulu lalu hanya melakukan `INSERT` bila belum ada, menjaga konsistensi constraint unik `(user_id, unit_id)`.
+
+#### 3. `resources/js/Pages/Auth/Register.jsx` `[BARU]`
 
 ```jsx
 import React from 'react';
@@ -774,30 +640,7 @@ export default function Register() {
 }
 ```
 
-### Bedah Kode Penting
-
-#### 1. `app/Http/Requests/Auth/RegisterRequest.php`
-- **Fungsi & Tujuan:** Memvalidasi payload pendaftaran publik di lapisan batas kepercayaan sebelum data diproses oleh `RegisterController`.
-- **Penjelasan Kode:**
-  - `authorize()` mengembalikan `true` karena rute ini memang terbuka untuk pengunjung tamu (`guest`).
-  - `rules()` mewajibkan `full_name` (string maks. 150 karakter), `email` (format email valid, maks. 255 karakter), dan `password` (minimal 8 karakter lewat `Password::min(8)` serta cocok dengan `password_confirmation` lewat `confirmed`).
-  - Field `role` sengaja tidak dimasukkan ke `rules()` sehingga tidak pernah diterima atau diteruskan sebagai input yang sah.
-- **Breakdown Query & Database:**
-  - Aturan `'unique:users,email'` memicu query `SELECT COUNT(*) FROM users WHERE email = ?` di server sebelum transaksi berjalan, mencegah pendaftaran email duplikat sebelum menyentuh constraint unik database.
-
-#### 2. `app/Http/Controllers/Auth/RegisterController.php`
-- **Fungsi & Tujuan:** Menangani tampilan form registrasi (`create`) serta pembuatan akun Pelajar baru lengkap dengan profil dan pembukaan otomatis Bagian 1 (`store`).
-- **Penjelasan Kode:**
-  - `create()` merender komponen Inertia `Auth/Register`.
-  - Di `store(RegisterRequest $request)`, email dinormalisasi huruf kecil (`->lower()`) agar tidak terjadi duplikasi akibat perbedaan kapitalisasi, `full_name` dibersihkan spasi berlebih (`->trim()`), dan password di-hash eksplisit dengan `Hash::make(...)`.
-  - Setelah transaksi selesai, `Auth::login($user)` memulai sesi autentikasi, `$request->session()->regenerate()` meregenerasi ID sesi untuk mencegah serangan *session fixation*, lalu mengarahkan ke `route('learner.home')`.
-- **Breakdown Query & Database:**
-  - **`DB::transaction(function () { ... })`:** Membungkus seluruh proses `INSERT` ke `users`, `profiles`, dan `unit_unlocks` dalam satu transaksi atomik. Jika salah satu langkah gagal, seluruh perubahan di-rollback sehingga tidak pernah ada akun tanpa profil atau tanpa akses Bagian 1.
-  - **`User::create([...])` & `Profile::create([...])`:** Membuat baris akun dan profil 1-ke-1 (`'id' => $user->id`) dengan `'role' => UserRole::Learner` dan `'is_active' => true` yang di-hardcode di server. Upaya manipulasi payload (mis. mengirim `role: "admin"`) diabaikan total.
-  - **`Unit::where('order_number', 1)->first()`:** Mencari Bagian pertama kurikulum berdasarkan urutan (`order_number = 1`); pengecekan `if ($unitOne)` menjaga registrasi tidak gagal pada skenario pengujian terisolasi yang belum menjalankan seeder kurikulum.
-  - **`UnitUnlock::firstOrCreate(['user_id' => $profile->id, 'unit_id' => $unitOne->id], ['unlocked_at' => now()])`:** Memastikan pembukaan Bagian 1 bersifat idempoten—memeriksa keberadaan baris terlebih dahulu lalu hanya melakukan `INSERT` bila belum ada, menjaga konsistensi constraint unik `(user_id, unit_id)`.
-
-#### 3. `resources/js/Pages/Auth/Register.jsx`
+**Penjelasan Kode — `resources/js/Pages/Auth/Register.jsx`**
 - **Fungsi & Tujuan:** Menyediakan antarmuka formulir pendaftaran Pelajar responsif (2 kolom di desktop, 1 kolom di mobile) dengan umpan balik validasi yang aksesibel.
 - **Penjelasan Kode:**
   - Hook `useForm` milik `@inertiajs/react` mengelola state `full_name`, `email`, `password`, `password_confirmation`, status `processing`, dan objek `errors` dari Laravel.
@@ -815,7 +658,7 @@ php -l app/Http/Controllers/Auth/RegisterController.php
 
 ---
 
-## Task 3.5: Membangun Fitur Login Multi-Identitas (Username/Email, Rate Limiting, Cek `is_active`) dan Logout
+## Task 3.4: Membangun Fitur Login Multi-Identitas (Username/Email, Rate Limiting, Cek `is_active`) dan Logout
 
 ### Tujuan dan Konsep
 
@@ -830,14 +673,14 @@ Pasanku memiliki dua pola login dalam satu form:
 
 ### Berkas yang Dibuat atau Diubah
 
-- `app/Http/Requests/Auth/LoginRequest.php`
-- `app/Http/Controllers/Auth/LoginController.php`
-- `app/Http/Controllers/Auth/LogoutController.php`
-- `resources/js/Pages/Auth/Login.jsx`
+- `app/Http/Requests/Auth/LoginRequest.php` `[BARU]`
+- `app/Http/Controllers/Auth/LoginController.php` `[BARU]`
+- `app/Http/Controllers/Auth/LogoutController.php` `[BARU]`
+- `resources/js/Pages/Auth/Login.jsx` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
-#### 1. `app/Http/Requests/Auth/LoginRequest.php`
+#### 1. `app/Http/Requests/Auth/LoginRequest.php` `[BARU]`
 
 ```php
 <?php
@@ -864,7 +707,13 @@ class LoginRequest extends FormRequest
 }
 ```
 
-#### 2. `app/Http/Controllers/Auth/LoginController.php`
+**Penjelasan Kode — `app/Http/Requests/Auth/LoginRequest.php`**
+- **Fungsi & Tujuan:** Memvalidasi struktur input login multi-identitas sebelum autentikasi dijalankan oleh `LoginController`.
+- **Penjelasan Kode:**
+  - Field `login` divalidasi sebagai `['required', 'string', 'max:255']` (bukan aturan `email`) agar mampu menerima baik email Pelajar maupun username Admin/Validator.
+  - Field `password` wajib diisi sebagai string, dan `remember` divalidasi sebagai `boolean` opsional untuk fitur "Ingat saya".
+
+#### 2. `app/Http/Controllers/Auth/LoginController.php` `[BARU]`
 
 ```php
 <?php
@@ -940,7 +789,18 @@ class LoginController extends Controller
 }
 ```
 
-#### 3. `app/Http/Controllers/Auth/LogoutController.php`
+**Penjelasan Kode — `app/Http/Controllers/Auth/LoginController.php`**
+- **Fungsi & Tujuan:** Mengelola tampilan form masuk (`create`) serta proses autentikasi multi-identitas dengan proteksi *brute force*, verifikasi status aktif akun, regenerasi sesi, dan pengalihan berbasis peran (`store`).
+- **Penjelasan Kode:**
+  - **Normalisasi & Rate Limiting:** `$loginInput` diubah ke huruf kecil dan di-trim, lalu digabung dengan `$request->ip()` melalui `Str::transliterate(...)` menjadi `$throttleKey`. `RateLimiter::tooManyAttempts($throttleKey, 5)` langsung menolak percobaan ke-6 sebelum menyentuh database atau bcrypt, dan menampilkan sisa detik dari `RateLimiter::availableIn($throttleKey)`. Saat gagal, `RateLimiter::hit($throttleKey, 60)` mencatat kegagalan dengan jendela 60 detik; saat sukses, `RateLimiter::clear($throttleKey)` mereset penghitung.
+  - **Deteksi Identitas Otomatis:** `$field = str_contains($loginInput, '@') ? 'email' : 'username';` memilih kolom autentikasi otomatis tanpa perlu tab/toggle peran di UI.
+  - **Regenerasi Sesi & Redirect Exhaustive:** `$request->session()->regenerate()` mencegah *session fixation*, lalu ekspresi `match ($profile->role)` mengarahkan setiap kasus Enum `UserRole` (`Admin` → `admin.dashboard`, `Validator` → `validator.queue`, `Learner` → `learner.home`).
+- **Breakdown Query & Transaksi:**
+  - **`Auth::attempt($credentials, $request->boolean('remember'))`:** Menjalankan query `SELECT * FROM users WHERE email = ? LIMIT 1` atau `WHERE username = ? LIMIT 1` sesuai `$field`, lalu memverifikasi hash bcrypt password di server dan menyimpan token `remember_token` bila `remember` dicentang.
+  - **`Auth::user()->load('profile')`:** Melakukan *eager-load* relasi `profile` (`SELECT * FROM profiles WHERE id = ?`) tepat setelah kredensial cocok untuk memeriksa kolom `is_active` dan `role`.
+  - **Pencabutan Sesi Akun Nonaktif (`! $profile || ! $profile->is_active`):** Jika akun dinonaktifkan, sesi segera ditutup (`Auth::logout()`, `invalidate()`, `regenerateToken()`) dan melempar `ValidationException` pada field `login` dengan pesan generik agar status internal akun tidak terekspos berlebihan sekaligus menjaga pengguna tetap berstatus tamu (*guest*).
+
+#### 3. `app/Http/Controllers/Auth/LogoutController.php` `[BARU]`
 
 ```php
 <?php
@@ -965,7 +825,12 @@ class LogoutController extends Controller
 }
 ```
 
-#### 4. `resources/js/Pages/Auth/Login.jsx`
+**Penjelasan Kode — `app/Http/Controllers/Auth/LogoutController.php`**
+- **Fungsi & Tujuan:** Mengakhiri sesi pengguna terautentikasi secara bersih dan aman.
+- **Penjelasan Kode:**
+  - Method `destroy(Request $request)` menjalankan tiga langkah keamanan standar Laravel secara berurutan: `Auth::logout()` (menghapus state autentikasi), `$request->session()->invalidate()` (menghapus seluruh data sesi di server), dan `$request->session()->regenerateToken()` (mencegah penyalahgunaan token CSRF lama), lalu mengarahkan ke rute `welcome`.
+
+#### 4. `resources/js/Pages/Auth/Login.jsx` `[BARU]`
 
 ```jsx
 import React from 'react';
@@ -1101,36 +966,12 @@ export default function Login() {
 }
 ```
 
-### Bedah Kode Penting
-
-#### 1. `app/Http/Requests/Auth/LoginRequest.php`
-- **Fungsi & Tujuan:** Memvalidasi struktur input login multi-identitas sebelum autentikasi dijalankan oleh `LoginController`.
-- **Penjelasan Kode:**
-  - Field `login` divalidasi sebagai `['required', 'string', 'max:255']` (bukan aturan `email`) agar mampu menerima baik email Pelajar maupun username Admin/Validator.
-  - Field `password` wajib diisi sebagai string, dan `remember` divalidasi sebagai `boolean` opsional untuk fitur "Ingat saya".
-
-#### 2. `app/Http/Controllers/Auth/LoginController.php`
-- **Fungsi & Tujuan:** Mengelola tampilan form masuk (`create`) serta proses autentikasi multi-identitas dengan proteksi *brute force*, verifikasi status aktif akun, regenerasi sesi, dan pengalihan berbasis peran (`store`).
-- **Penjelasan Kode:**
-  - **Normalisasi & Rate Limiting:** `$loginInput` diubah ke huruf kecil dan di-trim, lalu digabung dengan `$request->ip()` melalui `Str::transliterate(...)` menjadi `$throttleKey`. `RateLimiter::tooManyAttempts($throttleKey, 5)` langsung menolak percobaan ke-6 sebelum menyentuh database atau bcrypt, dan menampilkan sisa detik dari `RateLimiter::availableIn($throttleKey)`. Saat gagal, `RateLimiter::hit($throttleKey, 60)` mencatat kegagalan dengan jendela 60 detik; saat sukses, `RateLimiter::clear($throttleKey)` mereset penghitung.
-  - **Deteksi Identitas Otomatis:** `$field = str_contains($loginInput, '@') ? 'email' : 'username';` memilih kolom autentikasi otomatis tanpa perlu tab/toggle peran di UI.
-  - **Regenerasi Sesi & Redirect Exhaustive:** `$request->session()->regenerate()` mencegah *session fixation*, lalu ekspresi `match ($profile->role)` mengarahkan setiap kasus Enum `UserRole` (`Admin` → `admin.dashboard`, `Validator` → `validator.queue`, `Learner` → `learner.home`).
-- **Breakdown Query & Database:**
-  - **`Auth::attempt($credentials, $request->boolean('remember'))`:** Menjalankan query `SELECT * FROM users WHERE email = ? LIMIT 1` atau `WHERE username = ? LIMIT 1` sesuai `$field`, lalu memverifikasi hash bcrypt password di server dan menyimpan token `remember_token` bila `remember` dicentang.
-  - **`Auth::user()->load('profile')`:** Melakukan *eager-load* relasi `profile` (`SELECT * FROM profiles WHERE id = ?`) tepat setelah kredensial cocok untuk memeriksa kolom `is_active` dan `role`.
-  - **Pencabutan Sesi Akun Nonaktif (`! $profile || ! $profile->is_active`):** Jika akun dinonaktifkan, sesi segera ditutup (`Auth::logout()`, `invalidate()`, `regenerateToken()`) dan melempar `ValidationException` pada field `login` dengan pesan generik agar status internal akun tidak terekspos berlebihan sekaligus menjaga pengguna tetap berstatus tamu (*guest*).
-
-#### 3. `app/Http/Controllers/Auth/LogoutController.php`
-- **Fungsi & Tujuan:** Mengakhiri sesi pengguna terautentikasi secara bersih dan aman.
-- **Penjelasan Kode:**
-  - Method `destroy(Request $request)` menjalankan tiga langkah keamanan standar Laravel secara berurutan: `Auth::logout()` (menghapus state autentikasi), `$request->session()->invalidate()` (menghapus seluruh data sesi di server), dan `$request->session()->regenerateToken()` (mencegah penyalahgunaan token CSRF lama), lalu mengarahkan ke rute `welcome`.
-
-#### 4. `resources/js/Pages/Auth/Login.jsx`
+**Penjelasan Kode — `resources/js/Pages/Auth/Login.jsx`**
 - **Fungsi & Tujuan:** Menampilkan halaman masuk dua kolom responsif untuk seluruh peran (Pelajar, Validator, Admin) dalam satu formulir terpadu.
 - **Penjelasan Kode:**
   - Menggunakan `useForm({ login: '', password: '', remember: false })` dari Inertia dan `handleSubmit` yang mengeksekusi `post('/login')`.
   - Membungkus halaman dengan `<GuestLayout showAuthLinks={false}>` agar header tidak mendistraksi proses login.
-  - Input `login` (`type="text"`, `autoComplete="username"`) dan `password` (`autoComplete="current-password"`) memakai tinggi `h-12` (48px), menampilkan galat per field dengan ikon `AlertCircle`, menyediakan checkbox `remember`, serta menonaktifkan `TactileButton` selama `processing` (`'Memproses...'`).
+  - Input `login` (`type="text"`, `autoComplete="username"`) dan `password` (`autoComplete="current-password"`) memakai tinggi `h-12` (48px ≥ 44px), menampilkan galat per field dengan ikon `AlertCircle`, menyediakan checkbox `remember`, serta menonaktifkan `TactileButton` selama `processing` (`'Memproses...'`).
 
 ### Checkpoint Verifikasi
 
@@ -1144,36 +985,39 @@ php -l app/Http/Controllers/Auth/LogoutController.php
 
 ---
 
-## Task 3.6: Menyusun Rute Awal `routes/web.php` (dengan Placeholder Sementara) dan Menguji `AuthAndRbacTest`
+## Task 3.5: Menyusun Rute Awal `routes/web.php` (v1 dengan Placeholder Sementara) dan Menguji `AuthAndRbacTest`
 
 ### Tujuan dan Konsep
 
-Pada tahap Modul 03 ini, controller beranda untuk Learner (`LearningPathController`), Validator (`ReviewQueueController`), Admin (`DashboardController`), dan Mode Pratinjau (`PreviewController`) belum dibuat karena masing-masing akan dibangun pada modul berikutnya. Namun, `LoginController`, `RegisterController`, dan `AuthAndRbacTest` sudah membutuhkan nama rute `learner.home`, `validator.queue`, `admin.dashboard`, dan `preview.path` lengkap dengan proteksi middleware `auth` dan `role:*`.
+Pada tahap Modul 03 ini, controller beranda untuk Learner (`LearningPathController`), Admin (`DashboardController`), Validator (`ReviewQueueController`), dan Mode Pratinjau (`PreviewController`) belum dibuat karena masing-masing akan dibangun pada modul berikutnya. Namun, `LoginController`, `RegisterController`, dan `AuthAndRbacTest` sudah membutuhkan nama rute `learner.home`, `validator.queue`, `admin.dashboard`, dan `preview.path` lengkap dengan proteksi middleware `auth` dan `role:*`.
 
-Oleh karena itu, pada tahap ini kita menulis `routes/web.php` dengan **4 rute placeholder sementara** yang tetap terlindungi penuh oleh `['auth', 'role:...']`. Keempat rute placeholder ini bersifat sementara agar seluruh alur redirect dan pengujian RBAC langsung berjalan dan lulus pada tahap ini, lalu **akan diganti dengan Controller aslinya pada Modul 05 (Learner), Modul 07 (Validator & Preview), dan Modul 08 (Admin)**.
+Oleh karena itu, pada tahap ini kita memperbarui `routes/web.php` bawaan Laravel dengan rute publik/autentikasi beserta **4 rute placeholder sementara** yang tetap terlindungi penuh oleh `['auth', 'role:...']`. Keempat rute placeholder ini bersifat sementara agar seluruh alur redirect dan pengujian RBAC langsung berjalan dan lulus pada tahap ini, lalu **akan diganti bertahap dengan Controller aslinya pada Modul 05 (Learner), Modul 08 (Admin), dan Modul 09 (Validator & Preview)**.
 
 ### Berkas yang Dibuat atau Diubah
 
-- `routes/web.php` (versi tahap awal dengan 4 placeholder sementara)
-- `tests/Feature/AuthAndRbacTest.php`
+- `routes/web.php` `[UBAH]` *(v1: rute publik/auth + 4 placeholder sementara; diperluas bertahap di Modul 05, 06, 07, 08, 09, dan dikonsolidasikan di Modul 10)*
+- `tests/Feature/AuthAndRbacTest.php` `[BARU]`
 
 ### Langkah dan Kode Lengkap
 
-#### 1. `routes/web.php` (Tahap Awal Modul 03)
+#### 1. `routes/web.php` `[UBAH]` *(v1: Modul 03)*
 
-Salin kode berikut ke `routes/web.php`. Catatan penting: 4 rute closure di dalam grup `learner.`, `validator.`, `admin.`, dan `preview.` adalah placeholder sementara yang akan diganti menjadi controller penuh pada Modul 05, 08, dan 09.
+Ganti isi rute bawaan `routes/web.php` dengan perubahan berjangkar berikut. Catatan penting: 4 rute closure di dalam grup `learner.`, `validator.`, `admin.`, dan `preview.` adalah placeholder sementara yang akan diganti menjadi controller penuh pada Modul 05, 08, dan 09.
 
 ```php
 <?php
 
+// + TAMBAHKAN import controller autentikasi dan WelcomeController
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\LogoutController;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\WelcomeController;
 use Illuminate\Support\Facades\Route;
 
+// ~ UBAH rute bawaan `/` agar memanggil WelcomeController
 Route::get('/', [WelcomeController::class, 'index'])->name('welcome');
 
+// + TAMBAHKAN rute autentikasi tamu, logout, dan 4 grup placeholder RBAC
 Route::middleware('guest')->group(function () {
     Route::get('/login', [LoginController::class, 'create'])->name('login');
     Route::post('/login', [LoginController::class, 'store'])->name('login.store');
@@ -1203,7 +1047,14 @@ Route::middleware(['auth', 'role:admin,validator'])->prefix('preview')->name('pr
 });
 ```
 
-#### 2. `tests/Feature/AuthAndRbacTest.php`
+**Penjelasan Kode — `routes/web.php` (v1)**
+- **Fungsi & Tujuan:** Menetapkan seluruh rute autentikasi publik dan kerangka awal empat grup rute berproteksi peran (`learner`, `validator`, `admin`, `preview`) agar redirect login/registrasi dan pengujian RBAC dapat diverifikasi penuh sejak Modul 03.
+- **Penjelasan Kode:**
+  - Rute publik `GET /` (`welcome`) menggantikan rute closure bawaan Laravel dan dapat diakses semua pengguna.
+  - Grup `Route::middleware('guest')` melindungi `GET/POST /login` dan `GET/POST /register` agar pengguna yang sudah masuk tidak mengakses ulang halaman autentikasi; sebaliknya `POST /logout` dilindungi middleware `auth` dan wajib metode `POST`.
+  - Empat grup rute placeholder (`learner.home`, `validator.queue`, `admin.dashboard`, `preview.path`) tetap memasang middleware nyata `['auth', 'role:learner']`, `['auth', 'role:validator']`, `['auth', 'role:admin']`, dan `['auth', 'role:admin,validator']`. Keempat closure sementara ini akan diganti oleh controller penuh pada Modul 05 (`LearningPathController`), Modul 08 (`DashboardController`), dan Modul 09 (`ReviewQueueController` & `PreviewController`).
+
+#### 2. `tests/Feature/AuthAndRbacTest.php` `[BARU]`
 
 ```php
 <?php
@@ -1224,7 +1075,7 @@ test('welcome, login, and register pages render via inertia', function () {
     $this->get('/register')->assertOk()->assertInertia(fn (Assert $page) => $page->component('Auth/Register'));
 });
 
-test('public registration always assigns learner role, ignores forged role input, and unlocks bagian 1', function () {
+test('public registration always assigns learner role, ignores forged role input, and unlocks unit 1', function () {
     $this->seed(InitialCurriculumSeeder::class);
 
     $response = $this->post('/register', [
@@ -1310,23 +1161,14 @@ test('cross-role routes return 403 forbidden', function () {
 });
 ```
 
-### Bedah Kode Penting
-
-#### 1. `routes/web.php` (Tahap Awal Modul 03)
-- **Fungsi & Tujuan:** Menetapkan seluruh rute autentikasi publik dan kerangka awal empat grup rute berproteksi peran (`learner`, `validator`, `admin`, `preview`) agar redirect login/registrasi dan pengujian RBAC dapat diverifikasi penuh sejak Modul 03.
-- **Penjelasan Kode:**
-  - Rute publik `GET /` (`welcome`) dapat diakses semua pengguna.
-  - Grup `Route::middleware('guest')` melindungi `GET/POST /login` dan `GET/POST /register` agar pengguna yang sudah masuk tidak mengakses ulang halaman autentikasi; sebaliknya `POST /logout` dilindungi middleware `auth` dan wajib metode `POST`.
-  - Empat grup rute placeholder (`learner.home`, `validator.queue`, `admin.dashboard`, `preview.path`) tetap memasang middleware nyata `['auth', 'role:learner']`, `['auth', 'role:validator']`, `['auth', 'role:admin']`, dan `['auth', 'role:admin,validator']`. Keempat closure sementara ini akan diganti oleh controller penuh pada Modul 05 (`LearningPathController`), Modul 07 (`ReviewQueueController` & `PreviewController`), dan Modul 08 (`DashboardController`).
-
-#### 2. `tests/Feature/AuthAndRbacTest.php`
+**Penjelasan Kode — `tests/Feature/AuthAndRbacTest.php`**
 - **Fungsi & Tujuan:** Memverifikasi secara otomatis seluruh aturan domain autentikasi dan RBAC pada database SQLite `:memory:` menggunakan Pest dan helper `assertInertia`.
 - **Penjelasan Kode:**
   - **Test 1 (`welcome, login, and register pages render via inertia`):** Memastikan `GET /`, `/login`, dan `/register` mengembalikan HTTP `200` dan merender komponen React yang tepat (`Welcome`, `Auth/Login`, `Auth/Register`).
-  - **Test 2 (`public registration always assigns learner role...`):** Mengirim payload `POST /register` yang sengaja menyisipkan `'role' => 'admin'`, lalu memastikan redirect ke `learner.home`, peran tersimpan tetap `UserRole::Learner`, `is_active` bernilai `true`, dan Bagian 1 terbuka.
+  - **Test 2 (`public registration always assigns learner role, ignores forged role input, and unlocks unit 1`):** Mengirim payload `POST /register` yang sengaja menyisipkan `'role' => 'admin'`, lalu memastikan redirect ke `learner.home`, peran tersimpan tetap `UserRole::Learner`, `is_active` bernilai `true`, dan Bagian 1 terbuka.
   - **Test 3 (`login accepts username for admin/validator and email for learner...`):** Menguji login `username` untuk Admin & Validator beserta redirect per peran, penolakan akun Validator nonaktif (`assertSessionHasErrors('login')` + `assertGuest()`), serta siklus register–logout–login ulang menggunakan `email` untuk Learner.
   - **Test 4 (`cross-role routes return 403 forbidden`):** Masuk sebagai Learner via `$this->actingAs($user)` lalu memastikan permintaan ke `/admin`, `/validator`, dan `/preview` seluruhnya ditolak dengan `403 Forbidden` oleh middleware `EnsureUserHasRole`.
-- **Breakdown Query & Database:**
+- **Breakdown Query & Transaksi:**
   - `$this->seed(InitialCurriculumSeeder::class)` & `$this->seed([InitialAdminSeeder::class, InitialCurriculumSeeder::class])`: mengisi akun awal (`admin`, `validator`) dan data Bagian 1 ke database memori sebelum skenario uji berjalan.
   - `User::where('email', 'learner@example.com')->firstOrFail()` dan `Unit::where('order_number', 1)->firstOrFail()`: memverifikasi baris hasil registrasi benar-benar tersimpan di tabel `users` dan menemukan ID Bagian 1.
   - `UnitUnlock::where('user_id', $profile->id)->where('unit_id', $unit1->id)->exists()`: menjalankan query `SELECT EXISTS(...)` ringan untuk memastikan transaksi registrasi otomatis membuka Bagian 1 di tabel `unit_unlocks`.
@@ -1347,4 +1189,3 @@ Pastikan keempat test di `AuthAndRbacTest` berstatus **PASS** dan `npm run build
 ---
 
 [Sebelumnya: Modul 02](./02-database-enum-model-dan-seeder.md) | [Daftar Isi](./00-peta-tutorial-dan-persiapan.md) | [Selanjutnya: Modul 04](./04-engine-soal-dan-layanan-inti.md)
-
