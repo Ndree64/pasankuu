@@ -161,9 +161,66 @@ enum XpActivityType: string
 
 ### Bedah Kode Penting
 
-- **Backed String Enum (`enum Nama: string`)**: setiap `case` memiliki nilai string yang sama persis dengan nilai kolom di database (`enum` atau `string` di MySQL) dan payload API. Dengan begitu, saat Laravel melakukan casting pada model Eloquent (`'role' => UserRole::class`), pembacaan dari database otomatis menjadi instance Enum, dan penyimpanan ke database otomatis mengekstrak `.value`-nya.
-- **Pemisahan `ContentStatus` dan `ReviewStatus`**: `ContentStatus` menyimpan status terkini dari unit, lesson, atau kuis (termasuk `Draft` dan `Published`), sedangkan `ReviewStatus` khusus mencatat keputusan pada tabel `content_reviews` (`pending`, `approved`, `changes_requested`).
-- **Empat Jenis Soal di `QuestionType`**: Pasanku hanya mengizinkan empat format soal terstruktur (`multiple_choice`, `word_order`, `matching`, `fill_blank`), sehingga seluruh validasi request, renderer frontend, dan logika penilaian di `ScoringService` mengacu pada keempat case ini.
+Seluruh delapan berkas di bawah memakai *PHP Backed String Enum* (`enum Nama: string`). Nilai string pada setiap `case` disamakan persis dengan nilai kolom `enum` di MySQL dan payload API, sehingga saat di-cast pada model Eloquent (`'role' => UserRole::class`), hasil pembacaan otomatis berupa instance Enum dan penyimpanan otomatis mengambil properti `->value`-nya.
+
+#### 1. `app/Enums/ActivityType.php`
+- **Fungsi & Tujuan:** Mendefinisikan dua jenis aktivitas yang dapat berada di dalam sebuah pelajaran (`lesson_activities.activity_type`) agar sistem mampu membedakan kartu materi bacaan dari rangkaian soal latihan.
+- **Penjelasan Kode:**
+  - `case Material = 'material'`: aktivitas berupa kartu materi pembelajaran yang terhubung 1:1 ke tabel `lesson_materials` (isi ringkas, catatan baca, kosakata, dan contoh kalimat).
+  - `case Exercise = 'exercise'`: aktivitas berupa latihan soal terstruktur yang memiliki banyak butir `lesson_questions`.
+
+#### 2. `app/Enums/AttemptStatus.php`
+- **Fungsi & Tujuan:** Menyatakan status siklus hidup satu percobaan pengerjaan latihan pelajaran (`lesson_attempts.status`) maupun kuis bagian (`quiz_attempts.status`).
+- **Penjelasan Kode:**
+  - `case InProgress = 'in_progress'`: percobaan baru dimulai dan belum diselesaikan atau belum dinilai final oleh server.
+  - `case Passed = 'passed'`: percobaan selesai dan memenuhi ambang lulus PASANKU (nilai ≥ 75).
+  - `case Failed = 'failed'`: percobaan selesai namun nilainya di bawah ambang lulus (< 75); pada kuis, status ini memicu pembuatan tugas remedial.
+
+#### 3. `app/Enums/ContentStatus.php`
+- **Fungsi & Tujuan:** Mengontrol alur kerja (*workflow*) kurasi dan penerbitan konten pada `units.status`, `lessons.status`, `unit_quizzes.status`, serta `vocabularies.validation_status`.
+- **Penjelasan Kode:**
+  - `case Draft = 'draft'`: konten masih dalam tahap penyusunan oleh admin (atau otomatis kembali ke `draft` saat konten `published` disunting ulang).
+  - `case PendingReview = 'pending_review'`: konten sudah diajukan ke validator dan terkunci dari pengeditan admin sampai ada keputusan.
+  - `case ChangesRequested = 'changes_requested'`: validator meminta perbaikan; admin dapat menyunting kembali lalu mengajukan ulang.
+  - `case Approved = 'approved'`: konten disetujui validator dan siap diterbitkan oleh admin.
+  - `case Published = 'published'`: konten resmi tayang ke sisi Learner (konten selain status ini tidak pernah ditampilkan ke Learner).
+
+#### 4. `app/Enums/QuestionType.php`
+- **Fungsi & Tujuan:** Membatasi format soal evaluasi pada `lesson_questions.question_type` dan `quiz_questions.question_type` agar hanya menggunakan empat tipe soal terstruktur resmi PASANKU.
+- **Penjelasan Kode:**
+  - `case MultipleChoice = 'multiple_choice'`: pilihan ganda (terjemahan Bahasa Pasan ↔ Bahasa Indonesia atau pemahaman ungkapan) dengan kunci `correct_option`.
+  - `case WordOrder = 'word_order'`: susun balok kata (dapat menyertakan kata pengecoh) dengan kunci urutan `correct_order`.
+  - `case Matching = 'matching'`: memasangkan item kiri dan kanan (`pairs`), mendukung penilaian parsial di `ScoringService`.
+  - `case FillBlank = 'fill_blank'`: melengkapi bagian rumpang pada templat kalimat dengan kunci `correct_choice`.
+
+#### 5. `app/Enums/RemedialStatus.php`
+- **Fungsi & Tujuan:** Melacak siklus penyelesaian setiap tugas remedial pada tabel `remedial_assignments.status` setelah learner gagal pada kuis bagian.
+- **Penjelasan Kode:**
+  - `case Pending = 'pending'`: tugas remedial baru dibangkitkan oleh sistem rekomendasi dan belum mulai dikerjakan learner.
+  - `case InProgress = 'in_progress'`: learner sudah membuka dan sedang mengulang aktivitas materi/latihan pada lesson remedial tersebut.
+  - `case Completed = 'completed'`: learner telah menyelesaikan seluruh aktivitas dan lulus latihan remedial; seluruh tugas remedial terbaru harus `completed` sebelum kuis ulang dibuka kembali.
+
+#### 6. `app/Enums/ReviewStatus.php`
+- **Fungsi & Tujuan:** Mencatat status keputusan validasi khusus pada tabel riwayat `content_reviews.status`, terpisah dari `ContentStatus` milik entitas konten.
+- **Penjelasan Kode:**
+  - `case Pending = 'pending'`: pengajuan review telah masuk antrean dan menunggu pemeriksaan validator.
+  - `case Approved = 'approved'`: validator menyetujui versi konten tersebut.
+  - `case ChangesRequested = 'changes_requested'`: validator mengembalikan konten beserta `review_note` untuk diperbaiki admin.
+  - Pemisahan dari `ContentStatus` penting karena `content_reviews` tidak pernah memiliki status `draft` atau `published`—status tersebut hanya milik entitas kontennya.
+
+#### 7. `app/Enums/UserRole.php`
+- **Fungsi & Tujuan:** Menentukan peran akses (RBAC) setiap akun di `profiles.role` yang diverifikasi di sisi server oleh middleware `EnsureUserHasRole` dan Policy.
+- **Penjelasan Kode:**
+  - `case Admin = 'admin'`: pengelola kurikulum, soal, kamus, pengguna, dan penerbitan konten `approved`.
+  - `case Validator = 'validator'`: peninjau kebahasaan Pasan yang menyetujui atau meminta revisi konten `pending_review` (tidak boleh menerbitkan).
+  - `case Learner = 'learner'`: peran bawaan seluruh pendaftar publik untuk mengakses materi, latihan, kuis, remedial, dan gamifikasi.
+
+#### 8. `app/Enums/XpActivityType.php`
+- **Fungsi & Tujuan:** Mengklasifikasikan sumber perolehan XP pada tabel `xp_transactions.activity_type` sekaligus menjadi bagian dari kunci unik anti-XP ganda.
+- **Penjelasan Kode:**
+  - `case Lesson = 'lesson'`: hadiah +10 XP saat learner lulus lesson reguler.
+  - `case Remedial = 'remedial'`: hadiah +5 XP saat learner menyelesaikan tugas remedial.
+  - `case Quiz = 'quiz'`: hadiah +25 XP saat learner lulus kuis bagian.
 
 ### Checkpoint Verifikasi
 
@@ -467,9 +524,63 @@ class UserFactory extends Factory
 
 ### Bedah Kode Penting
 
-- **Relasi Shared Primary Key (`users.id` dan `profiles.id`)**: pada tabel `profiles`, kolom `id` sekaligus menjadi primary key dan foreign key ke `users.id` dengan `cascadeOnDelete()`. Karena itu, model `Profile` memasukkan `'id'` ke dalam `$fillable`, menonaktifkan `$incrementing`, dan menyetel `$keyType = 'string'`. Saat membuat user baru, ID dari `User` langsung diisikan sebagai `id` milik `Profile`.
-- **Sessions dengan `foreignUuid('user_id')`**: karena primary key `users` berupa UUID, tabel `sessions` bawaan Laravel diubah dari `foreignId` menjadi `foreignUuid('user_id')->nullable()->index()` agar driver session database tidak gagal saat menyimpan ID pengguna.
-- **Casting `UserRole` pada `Profile`**: kolom `role` di-cast langsung ke `UserRole::class`, sedangkan `is_active` di-cast menjadi boolean untuk dipakai oleh middleware otorisasi (`EnsureUserHasRole`).
+#### 1. `database/migrations/0001_01_01_000000_create_users_table.php`
+- **Fungsi & Tujuan:** Membangun tiga tabel autentikasi dan sesi bawaan Laravel (`users`, `password_reset_tokens`, `sessions`) yang sudah disesuaikan penuh ke skema UUID PASANKU.
+- **Penjelasan Kode:**
+  - Tabel `users`: memakai `$table->uuid('id')->primary()`, kolom `email` (`unique`), `email_verified_at` (nullable), `password`, `rememberToken()`, dan `timestamps()`.
+  - Tabel `password_reset_tokens`: menyimpan `email` sebagai primary key, `token`, dan `created_at`.
+  - Tabel `sessions`: menyimpan `id` (string primary), `user_id` (`foreignUuid`, nullable, diindeks), `ip_address` (maks. 45 karakter untuk IPv4/IPv6), `user_agent`, `payload` (`longText`), dan `last_activity` (diindeks).
+  - Metode `down()` menghapus tabel secara terbalik (`sessions`, `password_reset_tokens`, `users`).
+- **Breakdown Skema / Query:**
+  - Perubahan kunci dibanding bawaan Laravel adalah `uuid('id')->primary()` pada `users` dan `foreignUuid('user_id')->nullable()->index()` pada `sessions`. Tanpa mengubah `sessions.user_id` dari `foreignId` (integer) ke `foreignUuid`, driver session database akan gagal menyimpan ID pengguna bertipe UUID.
+  - Tidak ada foreign key constraint keras pada `sessions.user_id` agar sesi tamu (`user_id = null`) dan pembersihan sesi tetap ringan.
+
+#### 2. `database/migrations/2026_01_02_000001_add_username_to_users_table.php`
+- **Fungsi & Tujuan:** Menambahkan dukungan login berbasis `username` (terutama bagi akun awal admin/validator dan akun tanpa email) serta menjadikan `email` opsional.
+- **Penjelasan Kode:**
+  - Pada `up()`: menambah kolom `username` (`string` maks. 50, `nullable`, `unique`) tepat setelah kolom `id`, lalu mengubah `email` menjadi `nullable()->change()`.
+  - Pada `down()`: menghapus indeks unik `username`, menghapus kolom `username`, dan mengembalikan `email` menjadi `nullable(false)->change()`.
+- **Breakdown Skema / Query:**
+  - Constraint `unique()` pada `username` mencegah dua akun memakai username yang sama, sementara sifat `nullable()` mengizinkan akun learner yang mendaftar hanya dengan `email` tetap sah (di MySQL, banyak nilai `NULL` diizinkan pada kolom `UNIQUE`).
+
+#### 3. `database/migrations/2026_01_01_000001_create_profiles_table.php`
+- **Fungsi & Tujuan:** Memisahkan identitas domain dan otorisasi pengguna (`full_name`, `role`, `is_active`) dari tabel kredensial autentikasi `users`.
+- **Penjelasan Kode:**
+  - Mendefinisikan `id` sebagai UUID primary key, `full_name` (`string` maks. 150), `role` (`enum` `['admin', 'validator', 'learner']` dengan default `'learner'`), `is_active` (`boolean` default `true`), dan `timestamps()`.
+- **Breakdown Skema / Query:**
+  - Pola **Shared Primary Key** diterapkan lewat `$table->uuid('id')->primary()` diikuti `$table->foreign('id')->references('id')->on('users')->cascadeOnDelete()`. Artinya relasi `users` ↔ `profiles` dijamin 1:1 di level database, dan penghapusan baris `users` otomatis menghapus profilnya (`cascadeOnDelete()`).
+  - Nilai default `role = 'learner'` dan `is_active = true` menjadi pengaman lapis database untuk aturan registrasi publik.
+
+#### 4. `app/Models/User.php`
+- **Fungsi & Tujuan:** Model `Authenticatable` utama Laravel yang menangani login, sesi, dan relasi ke profil domain.
+- **Penjelasan Kode:**
+  - Trait `HasFactory`, `HasUuids` (otomatis mengisi UUID saat `create`), dan `Notifiable`.
+  - `$fillable`: `['username', 'email', 'password']`.
+  - `$hidden`: `['password', 'remember_token']` agar kredensial sensitif tidak pernah ikut terserialisasi ke respons JSON/Inertia.
+  - `casts()`: `'email_verified_at' => 'datetime'` dan `'password' => 'hashed'` (Laravel otomatis melakukan hashing saat nilai password di-assign).
+  - Relasi `profile(): HasOne` menghubungkan `Profile::class` dengan local key `'id'` dan foreign key `'id'` sesuai pola Shared Primary Key.
+
+#### 5. `app/Models/Profile.php`
+- **Fungsi & Tujuan:** Pusat relasi domain pengguna—seluruh tabel progres belajar, attempt, remedial, XP, dan lencana merujuk ke `profiles.id` (`user_id`), bukan langsung ke `users`.
+- **Penjelasan Kode:**
+  - Menggunakan trait `HasUuids`, namun menetapkan `$incrementing = false`, `$keyType = 'string'`, dan memasukkan `'id'` ke dalam `$fillable` (`['id', 'full_name', 'role', 'is_active']`) agar UUID dari `User` dapat di-assign eksplisit saat pembuatan profil.
+  - `casts()`: `'role' => UserRole::class` dan `'is_active' => 'boolean'` yang langsung dipakai middleware `EnsureUserHasRole`.
+  - Relasi Eloquent:
+    - `user(): BelongsTo` ke `User` lewat pasangan key `'id', 'id'`.
+    - `unitUnlocks(): HasMany` (`UnitUnlock`, FK `user_id`).
+    - `lessonProgress(): HasMany` (`LearnerLessonProgress`, FK `user_id`).
+    - `lessonAttempts(): HasMany` (`LessonAttempt`, FK `user_id`).
+    - `quizAttempts(): HasMany` (`QuizAttempt`, FK `user_id`).
+    - `remedialAssignments(): HasMany` (`RemedialAssignment`, FK `user_id`).
+    - `xpTransactions(): HasMany` (`XpTransaction`, FK `user_id`).
+    - `userBadges(): HasMany` (`UserBadge`, FK `user_id`).
+
+#### 6. `database/factories/UserFactory.php`
+- **Fungsi & Tujuan:** Menyediakan data dummy `User` yang cepat dan deterministik untuk pengujian otomatis (Pest).
+- **Penjelasan Kode:**
+  - `protected static ?string $password` men-cache hasil `Hash::make('password')` agar hashing bcrypt tidak diulang di setiap pembuatan user uji.
+  - `definition()` mengisi `email` (unik via `fake()->unique()->safeEmail()`), `email_verified_at` (`now()`), `password`, dan `remember_token` (`Str::random(10)`).
+  - State `unverified()` mengosongkan `email_verified_at` menjadi `null` untuk skenario pengujian akun belum terverifikasi.
 
 ### Checkpoint Verifikasi
 
@@ -936,10 +1047,68 @@ class MaterialExample extends Model
 
 ### Bedah Kode Penting
 
-- **Constraint Urutan Unik**: `units.order_number` bersifat unik secara global, sedangkan `lessons` memakai composite unique `['unit_id', 'order_number']`. Relasi `Unit::lessons()` dan `Lesson::activities()` langsung menambahkan `->orderBy('order_number')` agar urutan penyajian materi selalu konsisten.
-- **Versi Konten (`content_version`)**: kolom `content_version` di `lessons` menjadi fondasi alur penerbitan konten. Saat lesson yang sudah `published` disunting ulang oleh admin, nilainya naik dan statusnya kembali ke `draft` agar melewati validasi ulang.
-- **Kamus Mandiri dan Materi Terhubung**: `vocabularies` mempunyai foreign key nullable ke `units` dan `lessons` (`nullOnDelete()`), sehingga entri kamus tetap bertahan meski unit atau lesson dihapus. Untuk entri kamus mandiri yang tidak terikat lesson tertentu, `Vocabulary::scopeDictionary()` menyaring `whereNull('first_lesson_id')`.
-- **Pivot Tanpa Timestamp**: `MaterialVocabulary` dan `MaterialExample` menonaktifkan `$timestamps = false` sesuai skema migrasi yang memang tidak membuat kolom `created_at` dan `updated_at`.
+#### 1. `database/migrations/2026_01_01_000002_create_curriculum_tables.php`
+- **Fungsi & Tujuan:** Membentuk 7 tabel inti kurikulum dan kamus Bahasa Pasan (`units`, `lessons`, `lesson_activities`, `lesson_materials`, `vocabularies`, `material_vocabularies`, `material_examples`).
+- **Penjelasan Kode:**
+  - `units`: `id` (UUID), `title` (200), `description` (nullable), `order_number` (unik), `status` (`enum` `['draft', 'published']`, default `'draft'`), `timestamps`.
+  - `lessons`: `id` (UUID), `unit_id` (FK ke `units`), `title` (200), `description` & `objective` (nullable), `order_number`, `content_version` (default `1`), `status` (5 status alur kurasi, default `'draft'`), `timestamps`.
+  - `lesson_activities`: `id` (UUID), `lesson_id` (FK ke `lessons`), `activity_type` (`material`/`exercise`), `title` (200), `instruction` (nullable), `order_number`, `is_required` (default `true`), `timestamps`.
+  - `lesson_materials`: `id` (UUID), `activity_id` (FK unik ke `lesson_activities`), `content`, `explanation` (nullable), `estimated_duration` (integer nullable), `timestamps`.
+  - `vocabularies`: `id` (UUID), `unit_id` & `first_lesson_id` (keduanya nullable), `pasan_word` (200), `indonesian_meaning` (255), `category` (100, nullable), `source_note` (nullable), `validation_status` (`enum` 4 status validasi, default `'draft'`), `timestamps`.
+  - `material_vocabularies`: tabel pivot ber-UUID (`id`), `material_id`, `vocabulary_id`, dan `order_number` (default `1`), tanpa `timestamps`.
+  - `material_examples`: `id` (UUID), `material_id`, `pasan_text`, `indonesian_translation`, `order_number` (default `1`), tanpa `timestamps`.
+- **Breakdown Skema / Query:**
+  - **Foreign Key & Penghapusan:** Hierarki kurikulum (`lessons.unit_id`, `lesson_activities.lesson_id`, `lesson_materials.activity_id`, `material_vocabularies.*`, `material_examples.material_id`) menggunakan `cascadeOnDelete()` agar penghapusan induk membersihkan seluruh turunan secara otomatis. Sebaliknya, `vocabularies.unit_id` dan `vocabularies.first_lesson_id` memakai `nullOnDelete()` supaya entri kosakata/kamus tetap lestari meskipun unit atau pelajaran terkait dihapus.
+  - **Unique Constraint:** `units.order_number` unik secara global; `lessons` menggunakan composite unique `['unit_id', 'order_number']` agar tiap unit memiliki nomor urut lesson yang bersih; `lesson_materials.activity_id` memakai `unique()` untuk menegakkan relasi 1:1 dengan `lesson_activities`.
+  - **Rollback Aman:** `down()` menghapus tabel dari anak terdalam ke induk (`material_examples` hingga `units`) agar tidak terkena pelanggaran foreign key.
+
+#### 2. `app/Models/Unit.php`
+- **Fungsi & Tujuan:** Merepresentasikan satu Bagian kurikulum (misalnya Bagian 1 sampai Bagian 5) yang mengelompokkan beberapa lesson dan satu kuis penutup.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`. `$fillable`: `['title', 'description', 'order_number', 'status']`.
+  - `casts()`: `'order_number' => 'integer'`, `'status' => ContentStatus::class`.
+  - Relasi: `lessons(): HasMany` (otomatis `->orderBy('order_number')` agar urutan lesson konsisten), `quiz(): HasOne` ke `UnitQuiz` (`unit_id`), dan `vocabularies(): HasMany` ke `Vocabulary`.
+
+#### 3. `app/Models/Lesson.php`
+- **Fungsi & Tujuan:** Merepresentasikan satu pelajaran di dalam unit, lengkap dengan pelacakan `content_version` dan status validasi.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`. `$fillable`: `['unit_id', 'title', 'description', 'objective', 'order_number', 'content_version', 'status']`.
+  - `casts()`: `'order_number' => 'integer'`, `'content_version' => 'integer'`, `'status' => ContentStatus::class`. Kolom `content_version` akan dinaikkan saat konten `published` disunting ulang dan dikembalikan ke `draft`.
+  - Relasi: `unit(): BelongsTo`, `activities(): HasMany` (urut `order_number`), `quizQuestions(): HasMany` (FK `primary_lesson_id` untuk pemetaan remedial), dan `contentReviews(): HasMany` (FK `lesson_id`).
+
+#### 4. `app/Models/LessonActivity.php`
+- **Fungsi & Tujuan:** Menjadi blok penyusun berurutan di dalam lesson, baik berupa kartu materi (`material`) maupun blok latihan (`exercise`).
+- **Penjelasan Kode:**
+  - Trait `HasUuids`. `$fillable`: `['lesson_id', 'activity_type', 'title', 'instruction', 'order_number', 'is_required']`.
+  - `casts()`: `'activity_type' => ActivityType::class`, `'order_number' => 'integer'`, `'is_required' => 'boolean'`.
+  - Relasi: `lesson(): BelongsTo`, `material(): HasOne` ke `LessonMaterial` (`activity_id`), dan `questions(): HasMany` ke `LessonQuestion` (`activity_id`, urut `order_number`).
+
+#### 5. `app/Models/LessonMaterial.php`
+- **Fungsi & Tujuan:** Menyimpan isi narasi materi, catatan baca (`explanation`), estimasi durasi, serta menghubungkannya ke kosakata dan contoh kalimat.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`. `$fillable`: `['activity_id', 'content', 'explanation', 'estimated_duration']`.
+  - `casts()`: `'estimated_duration' => 'integer'`.
+  - Relasi: `activity(): BelongsTo` (`activity_id`), `vocabularies(): BelongsToMany` melalui pivot `material_vocabularies` (`withPivot(['id', 'order_number'])` dan `orderByPivot('order_number')`), serta `examples(): HasMany` ke `MaterialExample` (`material_id`, urut `order_number`).
+
+#### 6. `app/Models/Vocabulary.php`
+- **Fungsi & Tujuan:** Menampung kosakata Bahasa Pasan baik yang menjadi bagian materi lesson maupun entri Kamus mandiri.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`. `$fillable`: `['unit_id', 'first_lesson_id', 'pasan_word', 'indonesian_meaning', 'category', 'source_note', 'validation_status']`.
+  - `casts()`: `'validation_status' => ContentStatus::class`.
+  - Relasi: `unit(): BelongsTo`, `firstLesson(): BelongsTo` (`first_lesson_id`), dan `materials(): BelongsToMany` melalui `material_vocabularies`.
+  - Local scope `scopeDictionary($query)` menyaring `whereNull('first_lesson_id')` sehingga halaman Kamus mandiri hanya menampilkan kosakata independen dan tidak tercampur kosakata spesifik lesson.
+
+#### 7. `app/Models/MaterialVocabulary.php`
+- **Fungsi & Tujuan:** Model eksplisit untuk tabel pivot `material_vocabularies` yang mengatur urutan kemunculan kosakata di setiap kartu materi.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false` (sesuai skema migrasi tanpa `created_at`/`updated_at`), `$fillable`: `['material_id', 'vocabulary_id', 'order_number']`.
+  - Relasi: `material(): BelongsTo` (`material_id`) dan `vocabulary(): BelongsTo`.
+
+#### 8. `app/Models/MaterialExample.php`
+- **Fungsi & Tujuan:** Menyimpan pasangan contoh kalimat Bahasa Pasan (`pasan_text`) beserta terjemahan Bahasa Indonesia (`indonesian_translation`) milik sebuah kartu materi.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`, `$fillable`: `['material_id', 'pasan_text', 'indonesian_translation', 'order_number']`.
+  - Relasi: `material(): BelongsTo` ke `LessonMaterial` (`material_id`).
 
 ### Checkpoint Verifikasi
 
@@ -1359,9 +1528,61 @@ class ContentReview extends Model
 
 ### Bedah Kode Penting
 
-- **Alasan Keamanan Pemisahan Tabel `*_answer_keys`**: Inertia.js mengirimkan seluruh props dari controller langsung ke atribut `data-page` pada DOM HTML serta payload respons JSON di jaringan browser. Jika kunci jawaban berada di dalam tabel `lesson_questions` atau `quiz_questions`, satu kelalaian saja (misalnya memakai `->get()` tanpa `select()` atau lupa menyembunyikan kolom via `$hidden`) akan membocorkan kunci jawaban ke browser learner. Dengan memisahkan kunci jawaban ke `lesson_question_answer_keys` dan `quiz_question_answer_keys`, query default `LessonQuestion` dan `QuizQuestion` sama sekali tidak pernah mengambil kunci jawaban kecuali relasi `answerKey` dipanggil secara eksplisit. Controller sisi Learner dilarang melakukan eager-load `answerKey`, dan kunci jawaban hanya di-query di server di dalam `ScoringService` saat jawaban dikirimkan.
-- **Primary Key Non-Increment di Model Kunci Jawaban**: `LessonQuestionAnswerKey` dan `QuizQuestionAnswerKey` menggunakan `question_id` sebagai primary key sekaligus foreign key ke soal terkait (`cascadeOnDelete()`), sehingga trait `HasUuids` tidak dipasang dan `$primaryKey = 'question_id'` dideklarasikan eksplisit.
-- **Pemetaan Soal Kuis ke Pelajaran (`primary_lesson_id`)**: setiap `QuizQuestion` wajib memiliki `primary_lesson_id` (`NOT NULL`). Ketika learner gagal pada kuis bagian, sistem menghitung kesalahan per `primary_lesson_id` untuk menghasilkan rekomendasi remedial maksimal 3 lesson.
+#### 1. `database/migrations/2026_01_01_000003_create_questions_and_quizzes_tables.php`
+- **Fungsi & Tujuan:** Membentuk 6 tabel evaluasi dan validasi konten: `lesson_questions`, `lesson_question_answer_keys`, `unit_quizzes`, `quiz_questions`, `quiz_question_answer_keys`, dan `content_reviews`.
+- **Penjelasan Kode:**
+  - `lesson_questions`: `id` (UUID), `activity_id` (FK ke `lesson_activities`), `question_type` (4 tipe enum), `question_text`, `question_data` (`json` untuk opsi/balok kata/pasangan/templat), `explanation` (nullable), `points` (`decimal(6,2)`, default `10.00`), `order_number` (default `1`), tanpa `timestamps`.
+  - `lesson_question_answer_keys`: `question_id` (`foreignUuid` sekaligus `primary()`), `answer_key` (`json`), tanpa `timestamps`.
+  - `unit_quizzes`: `id` (UUID), `unit_id` (FK unik ke `units`), `title` (200), `description` (nullable), `passing_score` (`decimal(5,2)`, default `75.00`), `content_version` (default `1`), `status` (5 status alur kurasi, default `'draft'`), `timestamps`.
+  - `quiz_questions`: strukturnya identik dengan `lesson_questions`, tetapi merujuk ke `quiz_id` (`unit_quizzes`) dan wajib memiliki `primary_lesson_id` (`lessons`) sebagai sumber pemetaan rekomendasi remedial.
+  - `quiz_question_answer_keys`: `question_id` (`foreignUuid` sekaligus `primary()`), `answer_key` (`json`), tanpa `timestamps`.
+  - `content_reviews`: `id` (UUID), `lesson_id` (nullable FK), `quiz_id` (nullable FK), `content_version`, `status` (`pending`/`approved`/`changes_requested`), `submitted_by` (FK wajib ke `profiles`), `reviewed_by` (FK nullable ke `profiles`), `review_note` (nullable), `submitted_at`, dan `reviewed_at` (nullable).
+- **Breakdown Skema / Query:**
+  - **Alasan Keamanan Pemisahan Tabel `*_answer_keys`:** Inertia.js menyematkan seluruh props controller ke atribut `data-page` HTML dan payload JSON jaringan. Jika `answer_key` disimpan langsung di kolom `lesson_questions`/`quiz_questions`, satu query `->get()` tanpa proyeksi kolom atau kelalaian `$hidden` akan membocorkan kunci jawaban ke browser Learner. Dengan tabel terpisah, query standar ke tabel soal tidak pernah membawa kunci jawaban; Controller Learner dilarang eager-load `answerKey`, dan kunci hanya di-query di dalam `ScoringService` saat penilaian di server.
+  - **Foreign Key & Unique Constraint:** `unit_quizzes.unit_id` memakai `unique()` untuk menegakkan relasi tepat satu kuis per unit. Seluruh FK soal dan kunci jawaban memakai `cascadeOnDelete()` sehingga menghapus soal otomatis menghapus kunci jawabannya. Pada `content_reviews`, `reviewed_by` memakai `nullOnDelete()` agar jejak review tetap ada meski akun validator dihapus, sedangkan `lesson_id`, `quiz_id`, dan `submitted_by` memakai `cascadeOnDelete()`.
+
+#### 2. `app/Models/LessonQuestion.php`
+- **Fungsi & Tujuan:** Merepresentasikan satu butir soal latihan pada aktivitas lesson bertipe `exercise`.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`. `$fillable`: `['activity_id', 'question_type', 'question_text', 'question_data', 'explanation', 'points', 'order_number']`.
+  - `casts()`: `'question_type' => QuestionType::class`, `'question_data' => 'array'`, `'points' => 'float'`, `'order_number' => 'integer'`.
+  - Relasi: `activity(): BelongsTo` ke `LessonActivity` (`activity_id`) dan `answerKey(): HasOne` ke `LessonQuestionAnswerKey` (`question_id`). Relasi `answerKey()` hanya boleh dipanggil di sisi Admin/Validator dan `ScoringService`.
+
+#### 3. `app/Models/LessonQuestionAnswerKey.php`
+- **Fungsi & Tujuan:** Menyimpan kunci jawaban terstruktur (JSON) untuk setiap `LessonQuestion` di tabel terpisah.
+- **Penjelasan Kode:**
+  - Tidak memakai `HasUuids` karena primary key-nya berbagi dengan `lesson_questions.id`: `$incrementing = false`, `$timestamps = false`, `$primaryKey = 'question_id'`, `$keyType = 'string'`.
+  - `$fillable`: `['question_id', 'answer_key']`; `casts()`: `'answer_key' => 'array'`.
+  - Relasi: `question(): BelongsTo` ke `LessonQuestion` (`question_id`).
+
+#### 4. `app/Models/UnitQuiz.php`
+- **Fungsi & Tujuan:** Merepresentasikan kuis penutup untuk sebuah Unit beserta ambang lulus (`passing_score = 75.00`), versi konten, dan status penerbitannya.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`. `$fillable`: `['unit_id', 'title', 'description', 'passing_score', 'content_version', 'status']`.
+  - `casts()`: `'passing_score' => 'float'`, `'content_version' => 'integer'`, `'status' => ContentStatus::class`.
+  - Relasi: `unit(): BelongsTo`, `questions(): HasMany` ke `QuizQuestion` (`quiz_id`, urut `order_number`), dan `contentReviews(): HasMany` (`quiz_id`).
+
+#### 5. `app/Models/QuizQuestion.php`
+- **Fungsi & Tujuan:** Merepresentasikan satu butir soal kuis bagian (15–20 soal per kuis) yang selalu terikat ke tepat satu `primary_lesson_id`.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`. `$fillable`: `['quiz_id', 'primary_lesson_id', 'question_type', 'question_text', 'question_data', 'explanation', 'points', 'order_number']`.
+  - `casts()`: `'question_type' => QuestionType::class`, `'question_data' => 'array'`, `'points' => 'float'`, `'order_number' => 'integer'`.
+  - Relasi: `quiz(): BelongsTo` (`quiz_id`), `primaryLesson(): BelongsTo` ke `Lesson` (`primary_lesson_id`, dipakai menghitung `error_count` per lesson saat gagal kuis), dan `answerKey(): HasOne` ke `QuizQuestionAnswerKey` (`question_id`).
+
+#### 6. `app/Models/QuizQuestionAnswerKey.php`
+- **Fungsi & Tujuan:** Menyimpan kunci jawaban terpisah untuk setiap `QuizQuestion` agar aman dari paparan props Inertia Learner.
+- **Penjelasan Kode:**
+  - Konfigurasi Shared Primary Key identik dengan `LessonQuestionAnswerKey`: `$incrementing = false`, `$timestamps = false`, `$primaryKey = 'question_id'`, `$keyType = 'string'`.
+  - `$fillable`: `['question_id', 'answer_key']`; `casts()`: `'answer_key' => 'array'`.
+  - Relasi: `question(): BelongsTo` ke `QuizQuestion` (`question_id`).
+
+#### 7. `app/Models/ContentReview.php`
+- **Fungsi & Tujuan:** Mencatat setiap siklus pengajuan review oleh admin dan keputusan validasi (setuju atau minta revisi beserta catatan) oleh validator untuk `Lesson` maupun `UnitQuiz`.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false` (menggunakan kolom domain eksplisit `submitted_at` dan `reviewed_at`).
+  - `$fillable`: `['lesson_id', 'quiz_id', 'content_version', 'status', 'submitted_by', 'reviewed_by', 'review_note', 'submitted_at', 'reviewed_at']`.
+  - `casts()`: `'content_version' => 'integer'`, `'status' => ReviewStatus::class`, `'submitted_at' => 'datetime'`, `'reviewed_at' => 'datetime'`.
+  - Relasi: `lesson(): BelongsTo`, `quiz(): BelongsTo` (`quiz_id`), `submitter(): BelongsTo` ke `Profile` (`submitted_by`), dan `reviewer(): BelongsTo` ke `Profile` (`reviewed_by`).
 
 ### Checkpoint Verifikasi
 
@@ -2104,10 +2325,99 @@ class UserBadge extends Model
 
 ### Bedah Kode Penting
 
-- **Anti-XP Ganda dengan Unique Constraint**: tabel `xp_transactions` memiliki `$table->unique(['user_id', 'activity_type', 'reference_id'])`. Dengan constraint level database ini, pemberian XP (+10 lesson, +5 remedial, +25 quiz) dijamin idempoten walaupun terjadi pengiriman ganda atau retry request.
-- **Nama Tabel Eksplisit untuk Bentuk Tidak Jamak**: `LearnerLessonProgress` dan `LessonActivityProgress` mendeklarasikan `protected $table` secara eksplisit karena akhiran `progress` tidak mengikuti konvensi plural otomatis Laravel yang diharapkan oleh nama tabel (`learner_lesson_progress` dan `lesson_activity_progress`).
-- **Pemisahan Progres Reguler dan Remedial**: `lesson_activity_progress` dan `lesson_attempts` menyimpan `progress_type` atau `attempt_type` (`regular` vs `remedial`) serta foreign key opsional `remedial_assignment_id`, sehingga learner dapat mengulang lesson saat remedial tanpa menimpa catatan progres reguler sebelumnya.
-- **Urutan Penghapusan di `down()`**: metode `down()` menghapus tabel anak terlebih dahulu (`user_badges` hingga `unit_unlocks`) agar rollback migrasi berjalan bersih tanpa melanggar foreign key constraint.
+#### 1. `database/migrations/2026_01_01_000004_create_learning_and_gamification_tables.php`
+- **Fungsi & Tujuan:** Membentuk seluruh 11 tabel transaksi belajar, penilaian, remedial, dan gamifikasi sisi Learner (`unit_unlocks`, `learner_lesson_progress`, `quiz_attempts`, `quiz_responses`, `remedial_assignments`, `lesson_activity_progress`, `lesson_attempts`, `lesson_responses`, `xp_transactions`, `badges`, `user_badges`).
+- **Penjelasan Kode:**
+  - `unit_unlocks`: mencatat unit yang sudah terbuka per learner (`user_id`, `unit_id`, `unlocked_at`); unit yang sudah terbuka tidak pernah dikunci kembali.
+  - `learner_lesson_progress`: melacak kelulusan lesson per learner (`completed_content_version`, `best_score` `decimal(5,2)`, `status` `in_progress`/`completed`, `completed_at`).
+  - `quiz_attempts` & `quiz_responses`: menyimpan riwayat percobaan kuis (`attempt_number`, `score`, `status`, `content_version`, `started_at`, `completed_at`) dan rincian jawaban per soal (`response_data` JSON, `is_correct`, `earned_points` `decimal(6,2)`, `submitted_at`).
+  - `remedial_assignments`: menyimpan rekomendasi remedial dari `quiz_attempt_id` yang gagal (`lesson_id`, `error_count`, `priority_order`, `content_version`, `status`, `created_at`, `completed_at`).
+  - `lesson_activity_progress`, `lesson_attempts`, dan `lesson_responses`: menyimpan progres penyelesaian kartu materi/latihan serta percobaan dan jawaban latihan lesson; keduanya mendukung pembedaan mode `regular` vs `remedial` melalui `progress_type`/`attempt_type` dan FK opsional `remedial_assignment_id`.
+  - `xp_transactions`: buku besar transaksi XP (`user_id`, `activity_type` `lesson`/`remedial`/`quiz`, `reference_id` UUID, `xp_amount`, `created_at`).
+  - `badges` & `user_badges`: master lencana (`code` unik, `name`, `description`, `icon`) dan catatan penganugerahan lencana ke learner (`awarded_at`).
+- **Breakdown Skema / Query:**
+  - **Foreign Key & Urutan Pembuatan/Penghapusan:** Seluruh FK pada migrasi ini memakai `cascadeOnDelete()`. Perhatikan urutan pembuatan tabel di `up()`: `quiz_attempts` dan `remedial_assignments` dibuat sebelum `lesson_activity_progress` dan `lesson_attempts` karena kedua tabel terakhir merujuk `remedial_assignment_id`. Sebaliknya, `down()` menghapus dari `user_badges` mundur sampai `unit_unlocks` agar rollback bebas pelanggaran FK.
+  - **Unique Constraints Kritis:**
+    - `unit_unlocks`: `unique(['user_id', 'unit_id'])` mencegah pembukaan unit ganda.
+    - `learner_lesson_progress`: `unique(['user_id', 'lesson_id'])` menjamin satu baris ringkasan progres per learner-lesson.
+    - `quiz_responses` & `lesson_responses`: `unique(['attempt_id', 'question_id'])` mencegah satu soal dijawab ganda dalam percobaan yang sama.
+    - `xp_transactions`: `unique(['user_id', 'activity_type', 'reference_id'])` menjadi pengaman lapis database **anti-XP ganda** (+10 lesson, +5 remedial, +25 quiz) meski terjadi double-submit atau retry.
+    - `badges`: `code` unik; `user_badges`: `unique(['user_id', 'badge_id'])` mencegah lencana yang sama diberikan dua kali.
+
+#### 2. `app/Models/UnitUnlock.php`
+- **Fungsi & Tujuan:** Mencatat status keterbukaan sebuah `Unit` bagi `Profile` learner (Unit 1 otomatis terbuka saat registrasi, unit berikutnya terbuka saat lulus kuis unit sebelumnya).
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`, `$fillable`: `['user_id', 'unit_id', 'unlocked_at']`, `casts()`: `'unlocked_at' => 'datetime'`.
+  - Relasi: `profile(): BelongsTo` (`user_id`) dan `unit(): BelongsTo`.
+
+#### 3. `app/Models/LearnerLessonProgress.php`
+- **Fungsi & Tujuan:** Menyimpan ringkasan progres kelulusan, skor terbaik (`best_score`), dan versi konten yang diselesaikan learner untuk suatu `Lesson`.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`, serta deklarasi eksplisit `protected $table = 'learner_lesson_progress'` karena akhiran `progress` tidak mengikuti aturan plural otomatis Eloquent.
+  - `$fillable`: `['user_id', 'lesson_id', 'completed_content_version', 'best_score', 'status', 'completed_at']`.
+  - `casts()`: `'completed_content_version' => 'integer'`, `'best_score' => 'float'`, `'completed_at' => 'datetime'`.
+  - Relasi: `profile(): BelongsTo` (`user_id`) dan `lesson(): BelongsTo`.
+
+#### 4. `app/Models/LessonActivityProgress.php`
+- **Fungsi & Tujuan:** Melacak penyelesaian tiap aktivitas (terutama kartu materi) per learner agar syarat kelulusan "semua materi selesai" dapat diverifikasi di server, baik untuk sesi `regular` maupun `remedial`.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`, `protected $table = 'lesson_activity_progress'`.
+  - `$fillable`: `['user_id', 'lesson_id', 'activity_id', 'progress_type', 'remedial_assignment_id', 'status', 'completed_at']`; `casts()`: `'completed_at' => 'datetime'`.
+  - Relasi: `profile(): BelongsTo` (`user_id`), `lesson(): BelongsTo`, `activity(): BelongsTo` (`activity_id`), dan `remedialAssignment(): BelongsTo` (`remedial_assignment_id`).
+
+#### 5. `app/Models/LessonAttempt.php`
+- **Fungsi & Tujuan:** Mencatat setiap percobaan pengerjaan latihan lesson (reguler maupun remedial) beserta skor, status kelulusan, dan `content_version` saat dikerjakan.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`. `$fillable`: `['user_id', 'lesson_id', 'attempt_type', 'remedial_assignment_id', 'attempt_number', 'score', 'status', 'content_version', 'started_at', 'completed_at']`.
+  - `casts()`: `'attempt_number' => 'integer'`, `'score' => 'float'`, `'status' => AttemptStatus::class`, `'content_version' => 'integer'`, `'started_at' => 'datetime'`, `'completed_at' => 'datetime'`.
+  - Relasi: `profile(): BelongsTo` (`user_id`), `lesson(): BelongsTo`, `remedialAssignment(): BelongsTo` (`remedial_assignment_id`), dan `responses(): HasMany` ke `LessonResponse` (`attempt_id`).
+
+#### 6. `app/Models/LessonResponse.php`
+- **Fungsi & Tujuan:** Menyimpan jawaban learner beserta hasil penilaian server (`is_correct`, `earned_points`) untuk satu soal di dalam sebuah `LessonAttempt`.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`. `$fillable`: `['attempt_id', 'question_id', 'response_data', 'is_correct', 'earned_points', 'submitted_at']`.
+  - `casts()`: `'response_data' => 'array'`, `'is_correct' => 'boolean'`, `'earned_points' => 'float'`, `'submitted_at' => 'datetime'`.
+  - Relasi: `attempt(): BelongsTo` (`attempt_id`) dan `question(): BelongsTo` ke `LessonQuestion` (`question_id`).
+
+#### 7. `app/Models/QuizAttempt.php`
+- **Fungsi & Tujuan:** Mencatat setiap percobaan pengerjaan kuis penutup unit (`UnitQuiz`) beserta skor dan status lulus/gagal.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`. `$fillable`: `['user_id', 'quiz_id', 'attempt_number', 'score', 'status', 'content_version', 'started_at', 'completed_at']`.
+  - `casts()`: `'attempt_number' => 'integer'`, `'score' => 'float'`, `'status' => AttemptStatus::class`, `'content_version' => 'integer'`, `'started_at' => 'datetime'`, `'completed_at' => 'datetime'`.
+  - Relasi: `profile(): BelongsTo` (`user_id`), `quiz(): BelongsTo` (`quiz_id`), `responses(): HasMany` (`attempt_id`), dan `remedialAssignments(): HasMany` (`quiz_attempt_id`, otomatis `->orderBy('priority_order')`).
+
+#### 8. `app/Models/QuizResponse.php`
+- **Fungsi & Tujuan:** Menyimpan jawaban learner dan hasil penilaian server untuk satu butir `QuizQuestion` dalam sebuah `QuizAttempt`.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`. `$fillable`: `['attempt_id', 'question_id', 'response_data', 'is_correct', 'earned_points', 'submitted_at']`.
+  - `casts()`: `'response_data' => 'array'`, `'is_correct' => 'boolean'`, `'earned_points' => 'float'`, `'submitted_at' => 'datetime'`.
+  - Relasi: `attempt(): BelongsTo` (`attempt_id`) dan `question(): BelongsTo` ke `QuizQuestion` (`question_id`).
+
+#### 9. `app/Models/RemedialAssignment.php`
+- **Fungsi & Tujuan:** Merepresentasikan satu tugas lesson remedial (maksimal 3 lesson per kuis gagal, diurutkan berdasarkan `error_count DESC` lalu `order_number ASC`) yang harus diselesaikan sebelum kuis ulang dibuka.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`. `$fillable`: `['user_id', 'quiz_attempt_id', 'lesson_id', 'error_count', 'priority_order', 'content_version', 'status', 'created_at', 'completed_at']`.
+  - `casts()`: `'error_count' => 'integer'`, `'priority_order' => 'integer'`, `'content_version' => 'integer'`, `'status' => RemedialStatus::class`, `'created_at' => 'datetime'`, `'completed_at' => 'datetime'`.
+  - Relasi: `profile(): BelongsTo` (`user_id`), `quizAttempt(): BelongsTo` (`quiz_attempt_id`), dan `lesson(): BelongsTo`.
+
+#### 10. `app/Models/XpTransaction.php`
+- **Fungsi & Tujuan:** Mencatat perolehan XP learner secara permanen dan idempoten untuk aktivitas lesson, remedial, dan kuis.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`. `$fillable`: `['user_id', 'activity_type', 'reference_id', 'xp_amount', 'created_at']`.
+  - `casts()`: `'activity_type' => XpActivityType::class`, `'xp_amount' => 'integer'`, `'created_at' => 'datetime'`.
+  - Relasi: `profile(): BelongsTo` (`user_id`).
+
+#### 11. `app/Models/Badge.php`
+- **Fungsi & Tujuan:** Menyimpan katalog master lencana pencapaian PASANKU yang diidentifikasi lewat `code` unik.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`. `$fillable`: `['code', 'name', 'description', 'icon']`.
+  - Relasi: `userBadges(): HasMany` ke `UserBadge` (`badge_id`).
+
+#### 12. `app/Models/UserBadge.php`
+- **Fungsi & Tujuan:** Tabel penghubung antara `Profile` dan `Badge` yang mencatat kapan seorang learner meraih suatu lencana.
+- **Penjelasan Kode:**
+  - Trait `HasUuids`, `$timestamps = false`. `$fillable`: `['user_id', 'badge_id', 'awarded_at']`; `casts()`: `'awarded_at' => 'datetime'`.
+  - Relasi: `profile(): BelongsTo` (`user_id`) dan `badge(): BelongsTo`.
 
 ### Checkpoint Verifikasi
 
@@ -3454,10 +3764,65 @@ test('learner can open seeded lesson 1.1 without answer keys in inertia props', 
 
 ### Bedah Kode Penting
 
-- **Seeder Idempoten (`firstOrCreate`, `updateOrCreate`, dan `DB::transaction`)**: keempat seeder aman dijalankan berulang kali tanpa duplikasi data. Pada `InitialCurriculumSeeder`, lesson dan kuis menggunakan `firstOrCreate`, sedangkan `SectionOneContentSeeder` membungkus pembaruan aktivitas Bagian 1 dalam `DB::transaction()`.
-- **Pemisahan Ketat Kosakata Materi vs Kamus Mandiri**: setiap `Vocabulary` pada `SectionOneContentSeeder` mengisi `first_lesson_id => $lesson->id` sehingga `Vocabulary::dictionary()` (`whereNull('first_lesson_id')`) tetap bernilai `0`.
-- **Migrasi Username Akun Awal**: `InitialAdminSeeder` menangani akun lama berbasis `legacy_email` (`admin@pasanku.test`, `validator@pasanku.test`) sekaligus akun baru berbasis `username` (`admin`, `validator`), lalu menyelaraskan `email` ke `null`.
-- **Verifikasi Fondasi dengan Pest**: `FoundationSmokeTest` memastikan seluruh migrasi, Enum casting pada model, serta pemetaan UUID di `DatabaseSeeder` benar-benar sinkron sebelum melangkah ke modul autentikasi dan RBAC.
+#### 1. `database/seeders/InitialAdminSeeder.php`
+- **Fungsi & Tujuan:** Menyediakan akun awal `admin` dan `validator` (karena registrasi publik selalu menghasilkan `learner`, maka akun admin/validator awal hanya berasal dari seeder).
+- **Penjelasan Kode:**
+  - Mendefinisikan dua akun dengan `username` (`admin`, `validator`), `legacy_email` (`admin@pasanku.test`, `validator@pasanku.test`), `full_name`, dan `role` (`UserRole::Admin`, `UserRole::Validator`).
+  - Mencari user berdasarkan `username` atau `legacy_email`; jika sudah ada, menyelaraskan `username` dan mengosongkan `email => null`; jika belum ada, membuat `User` baru dengan password ter-hash `password123`.
+  - Memastikan `Profile` sinkron dengan `id => $user->id` dan `is_active => true`.
+- **Breakdown Skema / Query:**
+  - Menggunakan `Profile::updateOrCreate(['id' => $user->id], ...)` untuk menjaga relasi Shared Primary Key `users.id = profiles.id` sekaligus membuat seeder idempoten meski dijalankan berkali-kali.
+
+#### 2. `database/seeders/InitialCurriculumSeeder.php`
+- **Fungsi & Tujuan:** Menanamkan kerangka kurikulum lengkap PASANKU: 5 Unit (`Published`), 25 cangkang Lesson (`Draft`, 5 per unit), dan 5 `UnitQuiz` (`Draft`, `passing_score = 75.00`).
+- **Penjelasan Kode:**
+  - Array `$curriculum` memetakan urutan unit `1..5` beserta judul, deskripsi, dan 5 judul lesson per unit.
+  - Setiap unit dibuat/diperbarui dengan status `ContentStatus::Published`, sedangkan lesson dan kuis dibuat dengan `content_version = 1` dan status awal `ContentStatus::Draft`.
+- **Breakdown Skema / Query:**
+  - `Unit::updateOrCreate(['order_number' => $unitOrder], ...)` memanfaatkan unique constraint `units.order_number` agar metadata unit selalu terbarui tanpa duplikasi.
+  - `Lesson::firstOrCreate(['unit_id' => $unit->id, 'order_number' => $lessonOrder], ...)` dan `UnitQuiz::firstOrCreate(['unit_id' => $unit->id], ...)` memakai `firstOrCreate` (bukan `updateOrCreate`) supaya jika lesson atau kuis sudah diisi/diterbitkan sebelumnya (misalnya oleh `SectionOneContentSeeder` atau admin), menjalankan ulang seeder ini tidak menimpa status atau `content_version`-nya kembali ke `Draft`.
+
+#### 3. `database/seeders/BadgeSeeder.php`
+- **Fungsi & Tujuan:** Mengisi 5 master lencana gamifikasi standar PASANKU (`first_lesson`, `first_unit`, `comeback_learner`, `xp_collector_100`, `curriculum_master`).
+- **Penjelasan Kode:**
+  - Mendefinisikan `code`, `name`, `description`, dan nama ikon Lucide (`sparkles`, `trophy`, `flame`, `award`, `crown`) untuk kelima lencana.
+- **Breakdown Skema / Query:**
+  - Memakai `Badge::updateOrCreate(['code' => $badge['code']], $badge)` berbasis kolom unik `badges.code` sehingga perubahan nama/deskripsi lencana tetap idempoten tanpa menghasilkan baris duplikat.
+
+#### 4. `database/seeders/SectionOneContentSeeder.php`
+- **Fungsi & Tujuan:** Mengisi konten terbit (`Published`) siap pakai untuk Bagian 1 (`Identitas, Sapaan & Kata Tanya`): Pelajaran 1.1–1.5 (10 kartu materi, 25 kosakata materi, 20 contoh kalimat, 30 soal latihan) serta 20 soal Kuis Bagian 1 (4 soal per pelajaran).
+- **Penjelasan Kode:**
+  - `run()` mengambil Unit 1 dan `UnitQuiz` terkait, lalu mengiterasi `lessonDefinitions()` (5 pelajaran, masing-masing 2 segmen: `Material → Exercise → Material → Exercise`).
+  - Setiap kosakata dibuat dengan `first_lesson_id => $lesson->id` dan `validation_status => ContentStatus::Approved`, lalu di-attach ke `material_vocabularies` dengan UUID manual `Str::uuid()->toString()`.
+  - Setiap soal latihan dibuat dengan `points => 10.00` beserta kunci jawabannya di `lesson_question_answer_keys` lewat `$question->answerKey()->create(...)`. Soal bertanda `'in_quiz' => true` dikumpulkan ke `$quizQuestions` dengan membawa `primary_lesson_id => $lesson->id`.
+  - Di akhir, `UnitQuiz` Bagian 1 diterbitkan (`ContentStatus::Published`), soal lamanya dihapus, lalu 20 `QuizQuestion` (`points => 5.00`) beserta `quiz_question_answer_keys`-nya dibuat.
+- **Breakdown Skema / Query:**
+  - **Transaksi Atomik & Idempotensi:** Seluruh proses dibungkus `DB::transaction(...)`. Sebelum mengisi ulang setiap lesson, `resetLessonContent($lesson)` menghapus `$lesson->activities()->delete()` (yang secara otomatis men-cascade hapus `lesson_materials`, `material_vocabularies`, `material_examples`, `lesson_questions`, dan `lesson_question_answer_keys` berkat `cascadeOnDelete()`) serta `Vocabulary::where('first_lesson_id', $lesson->id)->delete()`. Kuis juga di-reset dengan `$quiz->questions()->delete()` (cascade ke `quiz_question_answer_keys`).
+  - **Isolasi Kamus Mandiri:** Karena seluruh kosakata di sini menyertakan `first_lesson_id => $lesson->id`, query `Vocabulary::dictionary()` (`whereNull('first_lesson_id')`) tetap bersih (`0` entri bocor).
+
+#### 5. `database/seeders/DatabaseSeeder.php`
+- **Fungsi & Tujuan:** Titik masuk utama `php artisan db:seed` yang mengorkestrasi urutan pemanggilan keempat seeder.
+- **Penjelasan Kode:**
+  - Memanggil secara berurutan: `InitialAdminSeeder`, `InitialCurriculumSeeder`, `BadgeSeeder`, lalu `SectionOneContentSeeder`.
+- **Breakdown Skema / Query:**
+  - Urutan ini wajib dijaga karena `SectionOneContentSeeder` memanggil `Unit::where('order_number', 1)->firstOrFail()` dan `UnitQuiz::where('unit_id', $unit1->id)->firstOrFail()` yang bergantung pada baris buatan `InitialCurriculumSeeder`.
+
+#### 6. `tests/Feature/FoundationSmokeTest.php`
+- **Fungsi & Tujuan:** Smoke test cepat untuk memastikan seluruh migrasi, Enum casting, relasi UUID, dan `DatabaseSeeder` berjalan sinkron.
+- **Penjelasan Kode:**
+  - Menjalankan `$this->seed(DatabaseSeeder::class)`, lalu memverifikasi jumlah akhir: 1 profil `Admin`, 1 profil `Validator`, 5 `Unit` berstatus `Published`, 5 `Lesson` berstatus `Published` (Bagian 1) dan 20 `Draft` (Bagian 2–5), 1 `UnitQuiz` `Published` dan 4 `Draft`, serta 5 `Badge`.
+- **Breakdown Skema / Query:**
+  - Setiap query `where('role', UserRole::Admin)` dan `where('status', ContentStatus::Published)` sekaligus menguji kompatibilitas Backed String Enum terhadap kolom `enum` MySQL/SQLite.
+
+#### 7. `tests/Feature/SectionOneContentSeederTest.php`
+- **Fungsi & Tujuan:** Menguji tiga aspek penting konten Bagian 1: idempotensi seeder dan isolasi kamus, akurasi penilaian seluruh 50 soal (termasuk skor parsial `matching`), serta jaminan anti-kebocoran kunci jawaban di props Inertia Learner.
+- **Penjelasan Kode:**
+  - **Tes 1 (Idempotensi & Struktur):** Menjalankan `SectionOneContentSeeder` dua kali berturut-turut lalu memverifikasi tidak ada data ganda: 5 lesson `Published`, 10 aktivitas `Material`, 10 `Exercise`, 25 `Vocabulary` dengan `first_lesson_id` terisi, 30 `LessonQuestion` & 30 `LessonQuestionAnswerKey` (14 `multiple_choice`, 3 `word_order`, 3 `matching`, 10 `fill_blank`), 20 `QuizQuestion` & 20 `QuizQuestionAnswerKey` (tepat 4 soal per `primary_lesson_id`), pola 4 aktivitas per lesson (`Material → Exercise → Material → Exercise`), dan `Vocabulary::dictionary()->count()` tetap `0`.
+  - **Tes 2 (Grading 4 Tipe Soal):** Menggunakan `ScoringService::gradeQuestion()` pada seluruh 30 soal lesson dan 20 soal kuis untuk memverifikasi jawaban benar mendapat poin penuh, urutan terbalik pada `word_order` mendapat `0.0`, dan 2 dari 4 pasangan benar pada `matching` mendapat skor parsial `5.0` (`is_correct = false`).
+  - **Tes 3 (Keamanan Props Inertia):** Mendaftarkan learner baru via `POST /register`, membuka `/learner/lessons/{lesson}`, lalu menggunakan `assertInertia` untuk memastikan `answer_key` dan `explanation` tidak ada (`missing`) di props soal, serta body HTML respons sama sekali tidak mengandung string `correct_option`, `correct_choice`, maupun `correct_order`.
+- **Breakdown Skema / Query:**
+  - Tes 1 memvalidasi bahwa mekanisme reset + `cascadeOnDelete()` di `SectionOneContentSeeder` benar-benar membersihkan tabel anak termasuk `*_answer_keys` saat seeder dijalankan ulang.
+  - Tes 3 membuktikan secara langsung efektivitas pemisahan tabel `lesson_question_answer_keys` terhadap aturan domain anti-kebocoran kunci jawaban di browser Learner.
 
 ### Checkpoint Verifikasi
 

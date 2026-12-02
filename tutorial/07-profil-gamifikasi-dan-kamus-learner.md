@@ -376,17 +376,35 @@ export default function Profile({
 
 ### Bedah Kode Penting
 
-1. **Agregasi XP efisien dengan `withSum` dan pengurutan deterministik (`ProfileController@index`)**:
-   - Query peringkat memanggil `Profile::withSum('xpTransactions as total_xp', 'xp_amount')` hanya untuk profil `UserRole::Learner` dengan `is_active = true`.
-   - Jika terdapat dua Pelajar dengan total XP sama, `strcmp($a->full_name, $b->full_name)` menjamin urutan peringkat tetap deterministik berdasarkan abjad nama.
-   - Daftar `leaderboard` dipotong dengan `$rankings->take(5)->values()`, namun `current_user_rank` tetap mencari posisi Pelajar yang sedang login dari koleksi penuh `$rankings`.
-2. **Pemetaan status lencana dan riwayat (`ProfileController@index`)**:
-   - Seluruh 5 lencana master dari tabel `badges` selalu dikirim ke React, lalu ditandai `earned: true` jika ada baris yang cocok di `user_badges` milik Pelajar tersebut.
-   - Riwayat Kuis Bagian dibatasi maksimal 20 percobaan terakhir (`where('status', '!=', AttemptStatus::InProgress)`), dan riwayat XP dibatasi 30 transaksi terbaru agar payload halaman tetap ringan.
-3. **Tata letak 2 kolom dan kontras tombol aksesibel (`Profile.jsx`)**:
-   - `Profile.jsx` menyerahkan komponen `leaderboardRail` ke prop `rightRail` milik `AppLayout` sehingga papan skor tampil sejajar di sisi kanan pada layar desktop dan tersusun rapi di bawah pada layar kecil.
-   - Seluruh lencana XP (`bg-accent text-ink`) menjaga keterbacaan teks gelap `--color-ink` di atas warna aksen kuning-emas sesuai standar desain.
-   - Lencana yang belum diraih tidak hanya dibedakan lewat opasitas, tetapi juga ikon gembok (`Lock`) sehingga status tetap jelas tanpa mengandalkan warna saja.
+#### 1. `app/Http/Controllers/Learner/ProfileController.php`
+
+- **Fungsi & Tujuan:** Mengumpulkan seluruh data profil belajar, progres tingkat & XP, status kepemilikan 5 lencana, riwayat Kuis Bagian, riwayat transaksi XP, serta peringkat Papan Skor Top 5 untuk dikirim ke halaman React `Learner/Profile`.
+- **Penjelasan Kode:**
+  - `__construct(private GamificationService $gamificationService)`: Menyuntikkan `GamificationService` untuk menghitung total XP dan informasi tingkatan secara konsisten.
+  - `index(Request $request)`:
+    - Menghitung `$totalXp` via `GamificationService::totalXp($profile)` dan `$levelInfo` via `GamificationService::calculateLevelInfo($totalXp)`.
+    - Mengambil daftar lencana yang sudah diraih Pelajar lalu mencocokkannya ke seluruh data master `Badge` sehingga setiap lencana memiliki flag boolean `earned` dan stempel waktu `awarded_at`.
+    - Memetakan riwayat Kuis Bagian (maksimal 20 percobaan selesai) dan riwayat XP (maksimal 30 transaksi terbaru) ke struktur array ringkas dengan nilai enum yang sudah dikonversi (`->value`) dan tanggal diformat string.
+    - Menghitung papan peringkat seluruh pelajar aktif, menandai `is_current_user`, lalu memotong 5 teratas untuk prop `leaderboard` (`$rankings->take(5)->values()`) sambil tetap mengekstrak posisi Pelajar yang sedang login melalui `current_user_rank`.
+    - Merender `Inertia::render('Learner/Profile', [...])` dengan 7 *props* utama (`profile`, `level_info`, `badges`, `quiz_history`, `xp_history`, `leaderboard`, `current_user_rank`).
+- **Breakdown Query & Transaksi:**
+  - `UserBadge::where('user_id', $profile->id)->get()->keyBy('badge_id')` dan `Badge::all()`: Mengindeks lencana milik pengguna berdasarkan `badge_id` agar pencocokan dengan tabel master `badges` berjalan O(1) di memori tanpa query berulang.
+  - `QuizAttempt::with('quiz.unit:id,title,order_number')->where('user_id', $profile->id)->where('status', '!=', AttemptStatus::InProgress)->orderByDesc('completed_at')->limit(20)->get()`: Mengambil 20 percobaan kuis yang sudah selesai (`passed`/`failed`) paling baru dengan proyeksi kolom minimal pada relasi `quiz.unit`.
+  - `XpTransaction::where('user_id', $profile->id)->orderByDesc('created_at')->limit(30)->get()`: Mengambil 30 riwayat perolehan XP terakhir milik pengguna.
+  - `Profile::withSum('xpTransactions as total_xp', 'xp_amount')->where('role', UserRole::Learner)->where('is_active', true)->get()`: Menjalankan agregasi `SUM(xp_amount)` via subquery SQL hanya untuk akun `learner` yang aktif (`is_active = true`). Hasilnya diurutkan deterministik secara *descending* menurut `total_xp` (`$xpB <=> $xpA`), dengan *tie-breaker* abjad `strcmp($a->full_name, $b->full_name)` apabila total XP sama, lalu dipotong Top 5 (`take(5)`) sementara `firstWhere('is_current_user', true)` tetap menemukan peringkat asli pengguna di luar Top 5.
+
+#### 2. `resources/js/Pages/Learner/Profile.jsx`
+
+- **Fungsi & Tujuan:** Menampilkan halaman **Profil Belajar** yang menyatukan identitas akun, progres tingkat & XP, koleksi lencana, riwayat kuis & XP, serta panel **Papan Skor Top 5** di sisi kanan (`rightRail`) `AppLayout`.
+- **Penjelasan Kode:**
+  - `ACTIVITY_TYPE_LABELS`: Peta terjemahan tipe aktivitas XP (`lesson` → `Pelajaran`, `remedial` → `Remedial`, `quiz` → `Kuis`) agar label UI berbahasa Indonesia yang jelas.
+  - `getRankBadgeClass(rank)`: Helper penentu gaya lencana peringkat (`#1` memakai `bg-accent text-ink`, `#2`–`#3` memakai `bg-accent-tint text-ink`, lainnya `bg-surface-soft text-ink-soft`).
+  - `leaderboardRail`: Elemen `<aside>` yang diteruskan ke prop `rightRail` pada `AppLayout`. Merender daftar `leaderboard` Top 5 dengan sorotan `bg-surface-highlight` dan penanda `(Kamu)` untuk `entry.is_current_user`. Jika `current_user_rank && current_user_rank.rank > 5`, blok ringkasan **Peringkat kamu** ditampilkan di bagian bawah kartu.
+  - **Kartu Utama (`AppLayout`):**
+    - Header profil berisi nama lengkap, email, dan tombol **Keluar** (`TactileButton` memanggil `router.post('/logout')`).
+    - Kartu **Tingkat & XP** menampilkan `level_info.level`, `level_info.title`, lencana XP aksesibel (`bg-accent text-ink`), komponen `<ProgressBar />`, dan sisa XP menuju tingkat berikutnya.
+    - Bagian **Lencana Pencapaian** merender grid responsif 1–3 kolom; lencana yang diraih menampilkan ikon `Award` dan latar `bg-accent-tint`, sedangkan yang belum diraih menampilkan ikon `Lock` dan opasitas redup (tidak hanya mengandalkan warna).
+    - Grid 2 kolom bagian bawah menampilkan **Riwayat Kuis Bagian** (menggunakan `<StatusBadge />`) dan **Riwayat XP** dengan *empty state* tekstual masing-masing.
 
 ### Checkpoint Verifikasi
 
@@ -701,15 +719,39 @@ export default function Dictionary({ vocabularies, letters, filters }) {
 
 ### Bedah Kode Penting
 
-1. **Isolasi entri kamus mandiri lewat `first_lesson_id = null`:**
-   - Pada `DictionaryService::ensureEntry()`, sistem memanggil `abort_if($entry->first_lesson_id !== null, 404)`. Hal ini memastikan kosakata milik materi pelajaran tidak dapat disunting, dihapus, atau divalidasi lewat rute kamus.
-   - Karena `save()` hanya mengisi `pasan_word`, `indonesian_meaning`, `source_note`, dan `validation_status`, kolom `first_lesson_id` secara alami tetap `null` dan langsung cocok dengan scope `Vocabulary::dictionary()`.
-2. **Penguncian status dan reset ke `Draft` saat revisi:**
-   - `ensureEditable()` melempar `ValidationException` dengan kunci `status` jika entri sedang `PendingReview`, sehingga Admin harus membatalkan pengajuan lebih dulu jika ingin mengubahnya.
-   - Setiap kali `save()` memperbarui entri yang sudah ada (termasuk yang sudah `Approved`), `validation_status` selalu disetel kembali ke `ContentStatus::Draft` agar entri yang telah disunting tidak tampil ke Pelajar sebelum disetujui ulang.
-3. **Validasi unik terlingkup di `SaveVocabularyRequest`:**
-   - `prepareForValidation()` men-trim `pasan_word` dan `indonesian_meaning` sebelum pemeriksaan `Rule::unique`, sehingga input dengan spasi di awal atau akhir tidak lolos sebagai entri berbeda.
-   - Klausa `->whereNull('first_lesson_id')` memastikan pengecekan duplikat hanya membandingkan sesama entri kamus mandiri, bukan kosakata dari materi pelajaran. Klausa `->ignore($current?->id)` mengizinkan pembaruan catatan sumber pada entri yang sama saat proses `update`.
+#### 1. `app/Services/DictionaryService.php`
+
+- **Fungsi & Tujuan:** Memusatkan seluruh siklus hidup entri kamus mandiri (`first_lesson_id = null`) mulai dari pembuatan, pembaruan, penghapusan, pengajuan validasi, pembatalan pengajuan, persetujuan, hingga permintaan revisi oleh Validator.
+- **Penjelasan Kode:**
+  - `save(?Vocabulary $entry, array $data)`: Membentuk array atribut (`pasan_word`, `indonesian_meaning`, `source_note`, `validation_status => ContentStatus::Draft`). Jika `$entry === null`, membuat baris baru; jika memperbarui entri lama, memanggil `ensureEditable($entry)` terlebih dahulu lalu menimpa atribut termasuk mereset `validation_status` kembali ke `Draft` agar perubahan pada entri yang sudah `Approved` wajib divalidasi ulang.
+  - `delete(Vocabulary $entry)`: Memanggil `ensureEditable($entry)` sebelum menghapus entri agar entri `PendingReview` tidak bisa dihapus.
+  - `submitForReview(Vocabulary $entry)`: Memastikan entri adalah kamus mandiri (`ensureEntry`) dan berstatus `Draft` atau `ChangesRequested` sebelum mengubahnya menjadi `PendingReview`.
+  - `cancelReview(Vocabulary $entry)`: Memastikan entri berstatus `PendingReview` melalui `requirePending()`, lalu mengembalikannya ke `Draft`.
+  - `approve(Vocabulary $entry)` & `requestChanges(Vocabulary $entry)`: Memastikan entri kamus mandiri sedang `PendingReview`, lalu mengubah statusnya menjadi `Approved` atau `ChangesRequested` (pada `requestChanges` terdapat catatan `shortcut:` bahwa tabel `vocabularies` belum memiliki kolom catatan revisi).
+  - Helper internal `ensureEntry()`, `ensureEditable()`, dan `requirePending()`: Menjaga konsistensi pengaman status dan mencegah manipulasi kosakata milik materi pelajaran.
+- **Breakdown Query & Transaksi:**
+  - `abort_if($entry->first_lesson_id !== null, 404)` di `ensureEntry()`: Pengaman isolasi entri kamus mandiri; jika UUID yang dikirim merujuk kosakata materi pelajaran (`first_lesson_id` terisi), permintaan langsung ditolak dengan HTTP `404`.
+  - `Vocabulary::create($attributes)`, `$entry->update(...)`, dan `$entry->delete()`: Operasi tulis langsung pada tabel `vocabularies` yang secara alami menjaga `first_lesson_id` tetap `null` pada entri baru.
+
+#### 2. `app/Http/Controllers/Learner/DictionaryController.php`
+
+- **Fungsi & Tujuan:** Melayani halaman **Kamus Bahasa Pasan** sisi Pelajar (`/learner/kamus`) dengan memastikan hanya kosakata kamus mandiri berstatus `approved` yang pernah tampil, lengkap dengan daftar indeks huruf awal dan pencarian kata.
+- **Penjelasan Kode:**
+  - `index(Request $request)`:
+    - Membersihkan parameter query `q` (`trim`) dan `letter` (`mb_strtoupper(trim(...))`).
+    - Membentuk daftar huruf awal unik `$letters` dari seluruh kosakata `approved` **sebelum** filter `q` dan `letter` diterapkan, sehingga chip abjad di antarmuka tetap lengkap saat pengguna menyaring huruf tertentu.
+    - Menyaring koleksi `$approved` berdasarkan kecocokan huruf pertama (`mb_substr(..., 0, 1)`) dan pencarian substring *case-insensitive* multibyte (`mb_stripos`) pada `pasan_word` maupun `indonesian_meaning`.
+    - Mengurutkan hasil secara abjad (`sortBy(fn ($v) => mb_strtolower($v->pasan_word))`) dan memetakan hanya 4 kolom publik (`id`, `pasan_word`, `indonesian_meaning`, `source_note`) ke `Inertia::render('Learner/Dictionary', ...)`.
+- **Breakdown Query & Transaksi:**
+  - `Vocabulary::dictionary()->where('validation_status', ContentStatus::Approved)->get()`: Memanfaatkan *local scope* `dictionary()` (`whereNull('first_lesson_id')`) dan filter eksplisit `validation_status = Approved` di level SQL sehingga entri `draft`, `pending_review`, `changes_requested`, maupun kosakata materi pelajaran tidak pernah terbaca ke halaman Pelajar. Pencarian substring dan filter huruf dilakukan pada koleksi hasil query dengan `mb_stripos` agar konsisten dengan daftar `$letters` yang utuh dan aman untuk karakter multibyte tanpa query `LIKE` berulang.
+
+#### 3. `resources/js/Pages/Learner/Dictionary.jsx`
+
+- **Fungsi & Tujuan:** Menyediakan antarmuka pencarian kosakata *real-time* dan filter chip abjad untuk Pelajar di dalam `AppLayout`.
+- **Penjelasan Kode:**
+  - **State & Debounce Pencarian:** State lokal `q` diinisialisasi dari `filters.q`. Hook `useEffect` memasang `setTimeout` 300ms yang memanggil `router.get('/learner/kamus', { q, letter: filters.letter }, { preserveState: true, replace: true })` hanya ketika `q` berubah dari `filters.q`, serta membersihkan timer lewat `clearTimeout` agar tidak memicu permintaan jaringan pada setiap ketukan tombol.
+  - **Chip Filter Huruf Awal:** Array `chips` menggabungkan opsi `{ key: '', label: 'Semua' }` dengan seluruh `letters` dari server. Setiap tombol chip memiliki ukuran sentuh minimal 44px (`min-h-11 min-w-11`), berada di dalam `<div role="group" aria-label="Filter huruf awal">`, dan memicu `router.get` dengan `preserveState: true, replace: true` agar riwayat browser tidak penuh.
+  - **Input Aksesibel & Tampilan Hasil:** Kotak pencarian memakai `<label htmlFor="dict_search" className="sr-only">` dan `type="search"`. Jika `vocabularies.length === 0`, komponen merender `<EmptyState />`; jika ada data, merender grid 1–2 kolom berisi `<article>` untuk setiap kosakata dengan `pasan_word`, `indonesian_meaning`, lencana `Tervalidasi` (ikon `CheckCircle2` + teks), dan `source_note` opsional.
 
 ### Checkpoint Verifikasi
 
@@ -879,8 +921,30 @@ test('profile leaderboard is capped at top 5 while exposing current user rank ou
 
 ### Bedah Kode Penting
 
-1. **Penghitungan daftar huruf sebelum penyaringan (`Learner\DictionaryController@index`)**: variabel `$letters` dihitung dari seluruh kosakata berstatus `approved` sebelum filter `q` dan `letter` diterapkan, sehingga chip abjad tetap utuh untuk berpindah huruf.
-2. **Validasi menyeluruh di `GamificationAndLearnerPagesTest`**: memastikan kamus Pelajar hanya menampilkan kosakata `approved`, `/learner/papan-skor` mengarah ke `/learner/profil`, Papan Skor dibatasi 5 besar, dan pengguna di peringkat ke-7 tetap memperoleh `current_user_rank`.
+#### 1. `routes/web.php`
+
+- **Fungsi & Tujuan:** Melengkapi grup rute `learner` dengan tiga titik masuk terakhir sisi Pelajar: Kamus Bahasa Pasan, pengalihan kompatibilitas Papan Skor, dan halaman Profil Belajar.
+- **Penjelasan Kode:**
+  - Mengimpor `App\Http\Controllers\Learner\DictionaryController` dan `App\Http\Controllers\Learner\ProfileController` di bagian atas berkas.
+  - Di dalam grup `Route::middleware(['auth', 'role:learner'])->prefix('learner')->name('learner.')`:
+    - `Route::get('/kamus', [DictionaryController::class, 'index'])->name('dictionary')`: Menghubungkan `/learner/kamus` ke daftar kosakata tervalidasi.
+    - `Route::redirect('/papan-skor', '/learner/profil')->name('leaderboard')`: Menjaga tautan lama `/learner/papan-skor` tetap berfungsi dengan mengalihkannya otomatis ke `/learner/profil` tempat Papan Skor Top 5 terintegrasi.
+    - `Route::get('/profil', [ProfileController::class, 'index'])->name('profile')`: Menampilkan halaman profil, lencana, riwayat, dan Papan Skor.
+
+#### 2. `tests/Feature/GamificationAndLearnerPagesTest.php`
+
+- **Fungsi & Tujuan:** Memverifikasi integrasi fitur kamus, pengalihan papan skor, perhitungan XP/lencana, serta pembatasan Papan Skor Top 5 menggunakan Pest dan `AssertableInertia`.
+- **Penjelasan Kode:**
+  - **Tes 1 (`dictionary only exposes approved vocabularies to learner and leaderboard/profile render xp accurately`):**
+    - Menjalankan `InitialCurriculumSeeder` dan `BadgeSeeder`, membuat 1 kosakata `Approved` (`KataTervalidasi`) dan 1 kosakata `Draft` (`KataDrafRahasia`), serta 2 pengguna `learner` aktif (`Juara Satu` dengan `25 XP` dan `Saya Belajar` dengan `10 XP`).
+    - Login sebagai `user2` lalu memverifikasi `GET /learner/kamus` merender komponen `Learner/Dictionary` dengan tepat 1 entri (`KataTervalidasi`), sehingga entri `Draft` dipastikan tersembunyi.
+    - Memverifikasi `GET /learner/papan-skor` mengembalikan redirect ke `/learner/profil`.
+    - Memverifikasi `GET /learner/profil` merender `Learner/Profile` dengan `level_info.total_xp = 10`, 5 `badges`, 2 entri `leaderboard` berurutan (`Juara Satu` peringkat 1, `user2` peringkat 2 dengan `is_current_user = true`), dan `current_user_rank.rank = 2`.
+  - **Tes 2 (`profile leaderboard is capped at top 5 while exposing current user rank outside top 5`):**
+    - Membuat 7 akun `learner` aktif dengan XP menurun dari `70` (`Learner 1`) hingga `10` (`Learner 7`), lalu login sebagai `Learner 7`.
+    - Memverifikasi `GET /learner/profil` membatasi array `leaderboard` tepat 5 entri (`Learner 1` s.d. `Learner 5`), sementara `current_user_rank` tetap menampilkan `rank = 7` dan `total_xp = 10`.
+- **Breakdown Query & Transaksi:**
+  - `Unit::where('order_number', 1)->firstOrFail()`, `Vocabulary::create([...])`, `User::create([...])`, `Profile::create([...])`, dan `XpTransaction::create([...])`: Membentuk data uji langsung di database tes agar query agregasi `withSum` di `ProfileController` dan filter `Vocabulary::dictionary()->where('validation_status', ContentStatus::Approved)` di `DictionaryController` teruji secara nyata.
 
 ### Checkpoint Verifikasi
 

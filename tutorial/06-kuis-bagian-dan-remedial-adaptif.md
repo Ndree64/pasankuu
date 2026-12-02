@@ -217,16 +217,34 @@ class QuizService
 
 ### Bedah Kode Penting
 
-1. **Idempotensi percobaan aktif (`startOrResumeAttempt`)**:
-   - Apabila pelajar keluar sebelum menekan tombol kirim dan kembali membuka kuis bagian yang sama, kueri mencari baris `QuizAttempt` dengan `status = AttemptStatus::InProgress` terlebih dahulu. Jika belum ada, nomor percobaan dihitung dari `max('attempt_number') + 1` di dalam transaksi sehingga riwayat setiap percobaan tetap berurutan dan tidak menimpa percobaan sebelumnya.
-2. **Pencegahan pengiriman ganda dan jawaban tidak lengkap (`submitAttempt`)**:
-   - Baris pengecekan `$attempt->status !== AttemptStatus::InProgress` menolak pengiriman ulang terhadap percobaan yang sudah berstatus `passed` atau `failed`.
-   - Loop validasi awal memastikan setiap soal di `$quiz->questions` memiliki pasangan `question_id` dan `response_data` yang tidak kosong sebelum perhitungan nilai dijalankan.
-3. **Eager loading kunci jawaban hanya di server saat evaluasi**:
-   - Relasi `questions.answerKey` dimuat hanya di dalam `submitAttempt()` pada layer service untuk dipakai `ScoringService::gradeQuestion()`, sementara daftar pembahasan (`$reviewItems`) hanya mengembalikan teks soal, status kebenaran, poin perolehan, penjelasan, dan judul pelajaran terkait tanpa menyertakan payload kunci jawaban.
-4. **Cabang lulus vs gagal yang saling eksklusif**:
-   - Saat `$passed` bernilai `true`, pembukaan bagian berikutnya (`UnitUnlock::firstOrCreate`), pencatatan XP (`GamificationService::XP_QUIZ` = `25`), dan pemeriksaan lencana berjalan atomik dalam satu transaksi.
-   - Saat `$passed` bernilai `false`, `RecommendationService::generateFromFailedQuiz($attempt)` menghasilkan hingga 3 tugas remedial yang langsung dipetakan ke respons hasil agar UI dapat menampilkan tautan remedial terprioritas.
+#### 1. `app/Services/QuizService.php`
+
+- **Fungsi & Tujuan:** Menjadi pusat logika bisnis Kuis Bagian di layer service (`app/Services/`) agar controller tetap tipis. Service ini mengoordinasikan validasi kelayakan kuis, pengelolaan percobaan aktif (*attempt*), penilaian jawaban di server, pembukaan bagian berikutnya, pemberian XP & lencana, serta pemicu remedial adaptif saat nilai di bawah ambang kelulusan.
+- **Penjelasan Kode:**
+  - `__construct(...)`: Menyuntikkan empat service kolaborator via *constructor property promotion*: `AccessControlService` (cek kelayakan), `ScoringService` (penilaian 4 jenis soal & persentase), `RecommendationService` (pembuatan remedial adaptif), dan `GamificationService` (pemberian XP idempoten & evaluasi lencana).
+  - `startOrResumeAttempt(Profile $profile, Unit $unit)`:
+    - Memanggil `AccessControlService::canStartUnitQuiz($profile, $unit)`. Jika `allowed === false`, langsung melempar `ValidationException` dengan pesan alasan dari service.
+    - Mencari percobaan `InProgress` yang sudah ada agar pelajar bisa melanjutkan kuis yang sempat ditinggalkan tanpa membuat duplikat; bila belum ada, membuat `QuizAttempt` baru dengan `attempt_number` inkremental dan `content_version` mengikuti versi kuis saat itu.
+  - `submitAttempt(QuizAttempt $attempt, array $responsesInput)`:
+    - Menolak pengiriman ulang jika `$attempt->status !== AttemptStatus::InProgress` dengan `ValidationException`.
+    - Memetakan `$responsesInput` dengan `keyBy('question_id')` lalu memvalidasi bahwa setiap soal di `$quiz->questions` memiliki `response_data` tidak kosong sebelum penilaian dimulai.
+    - Menilai setiap soal melalui `ScoringService::gradeQuestion($question, $responseData)`, mengakumulasi `$totalMax` dan `$totalEarned`, serta menyusun array `$reviewItems` (hanya berisi teks soal, status benar/salah, poin, penjelasan, dan judul `primaryLesson` — tanpa menyertakan payload kunci jawaban).
+    - Menghitung nilai akhir lewat `ScoringService::calculatePercentage($totalEarned, $totalMax)`, membandingkannya dengan `(float) $quiz->passing_score` (default `75`), lalu memperbarui status percobaan menjadi `AttemptStatus::Passed` atau `AttemptStatus::Failed`.
+    - Pada cabang **lulus (`$passed === true`)**: membuka unit berikutnya (`order_number + 1`), memberikan `+25 XP` satu kali (`GamificationService::XP_QUIZ`), dan mengevaluasi lencana baru.
+    - Pada cabang **gagal (`$passed === false`)**: memanggil `RecommendationService::generateFromFailedQuiz($attempt)` lalu memetakan hasilnya ke array `remedials` untuk ditampilkan ke UI.
+    - Mengembalikan ringkasan terstruktur berisi `score`, `status`, `xp_awarded`, `new_badges`, `unlocked_next_unit`, `remedials`, dan `review_items`.
+- **Breakdown Query & Transaksi:**
+  - `DB::transaction()` pada `startOrResumeAttempt`:
+    - `QuizAttempt::where('user_id', $profile->id)->where('quiz_id', $quiz->id)->where('status', AttemptStatus::InProgress)->first()`: Mengambil percobaan aktif jika ada (idempoten).
+    - `QuizAttempt::where('user_id', $profile->id)->where('quiz_id', $quiz->id)->max('attempt_number') + 1`: Menghitung nomor percobaan berikutnya secara berurutan tanpa menimpa riwayat percobaan lama.
+    - `QuizAttempt::create([...])`: Menyisipkan baris percobaan baru berstatus `InProgress` beserta `content_version` dan `started_at`.
+  - `DB::transaction()` pada `submitAttempt`:
+    - `$attempt->quiz()->with(['unit', 'questions.answerKey', 'questions.primaryLesson:id,title,order_number'])->firstOrFail()`: Memuat kuis, unit, soal beserta `answerKey` (hanya di server untuk evaluasi), serta proyeksi minimal `primaryLesson` (`id`, `title`, `order_number`).
+    - `QuizResponse::updateOrCreate(['attempt_id' => $attempt->id, 'question_id' => $question->id], [...])`: Menyimpan atau memperbarui detail jawaban per soal beserta hasil `is_correct` dan `earned_points`.
+    - `$attempt->update(['score' => $score, 'status' => $status, 'completed_at' => now()])`: Mengunci skor akhir dan status percobaan secara atomik.
+    - `Unit::where('order_number', $quiz->unit->order_number + 1)->first()` dan `UnitUnlock::firstOrCreate(['user_id' => $profile->id, 'unit_id' => $nextUnit->id], ['unlocked_at' => now()])`: Mencari bagian selanjutnya dan membukanya secara idempoten (bagian yang sudah terbuka tidak akan dibuat ganda atau terkunci ulang).
+    - `$this->gamificationService->awardXpOnce(...)` & `checkAndAwardBadges($profile)`: Mencatat transaksi XP `+25` dengan penjagaan unique constraint dan mengevaluasi lencana dalam transaksi yang sama agar tidak pernah terjadi lulus tanpa XP atau sebaliknya.
+    - `$this->recommendationService->generateFromFailedQuiz($attempt)` diikuti `$r->loadMissing('lesson:id,title,order_number')`: Membentuk maksimal 3 `RemedialAssignment` berdasarkan kesalahan terbanyak dan memuat metadata pelajaran secara efisien tanpa N+1 berlebihan.
 
 ### Checkpoint Verifikasi
 
@@ -590,15 +608,38 @@ export default function QuizPlayer({ unit, quiz, attempt, questions }) {
 
 ### Bedah Kode Penting
 
-1. **Penolakan HTTP `422` dan isolasi kunci jawaban (`QuizController@show`)**:
-   - Jika `AccessControlService::canStartUnitQuiz()` mengembalikan `allowed = false` (karena kuis belum terbit, unit terkunci, pelajaran unit belum selesai semua, atau ada remedial pending), controller menghentikan permintaan dengan `abort(422, $eligibility['reason'])`.
-   - Kueri `questions` memilih kolom secara eksplisit tanpa `answerKey` maupun `explanation` saat halaman kuis dimuat.
-2. **Validasi kepemilikan percobaan (`QuizController@submit`)**:
-   - Pencarian `QuizAttempt` menyaring `id`, `user_id` milik profil yang login, dan `quiz_id` milik unit yang bersangkutan dengan `firstOrFail()`. Pelajar tidak dapat memanipulasi `attempt_id` milik pelajar lain maupun milik bagian lain.
-3. **Navigasi soal, penanda jawaban kosong, dan kartu remedial (`QuizPlayer.jsx`)**:
-   - Bilah progres di `FocusLayout` bergerak dinamis seiring bertambahnya `answeredCount`, dan tautan `#quiz-q-{nomor}` memungkinkan pelajar melompat cepat ke nomor soal tertentu.
-   - Saat hasil kuis gagal menampilkan `quizResult.remedials`, setiap tombol `Mulai Remedial` mengarahkan pelajar ke `/learner/lessons/${r.lesson_id}?mode=remedial&assignment=${r.id}` sesuai kontrak rute mode remedial.
-   - Kontras aksesibilitas tetap terjaga: lencana XP memakai latar `--color-accent` dengan teks `--color-ink` (`bg-accent text-ink`), dan status tidak hanya mengandalkan warna karena disertai teks eksplisit (`Benar` / `Belum tepat`, `Lulus Kuis Bagian` / `Belum Lulus Kuis Bagian`).
+#### 1. `app/Http/Controllers/Learner/QuizController.php`
+
+- **Fungsi & Tujuan:** Menjadi *thin controller* untuk rute pemutar Kuis Bagian sisi Pelajar (`show` dan `submit`). Controller memverifikasi kelayakan akses, menjaga agar kunci jawaban tidak pernah bocor ke *props* Inertia, memvalidasi format payload jawaban, dan mendelegasikan evaluasi ke `QuizService`.
+- **Penjelasan Kode:**
+  - `__construct(...)`: Menyuntikkan `AccessControlService` dan `QuizService`.
+  - `show(Request $request, Unit $unit)`:
+    - Mengambil profil pengguna aktif lalu memanggil `AccessControlService::canStartUnitQuiz($profile, $unit)`. Jika tidak layak (`! $eligibility['allowed']`), permintaan dihentikan dengan `abort(422, $eligibility['reason'])`.
+    - Memulai atau melanjutkan percobaan aktif lewat `QuizService::startOrResumeAttempt($profile, $unit)`.
+    - Memuat kuis beserta daftar soal yang telah diproyeksikan, lalu merender halaman `Learner/QuizPlayer` dengan *props* `unit`, `quiz`, `attempt`, dan `questions` (mengonversi enum `question_type` ke string via `->value`).
+  - `submit(Request $request, Unit $unit)`:
+    - Memvalidasi bentuk request (`attempt_id` berformat UUID, `responses` berupa array dengan setiap elemen memiliki `question_id` UUID dan `response_data` array).
+    - Memastikan `QuizAttempt` benar-benar milik profil login dan kuis unit terkait, lalu meneruskannya ke `QuizService::submitAttempt($attempt, $validated['responses'])`.
+    - Mengembalikan `back()->with('quiz_result', $result)` agar halaman `QuizPlayer` menampilkan hasil evaluasi lewat flash session Inertia.
+- **Breakdown Query & Transaksi:**
+  - `$unit->quiz()->with(['questions' => fn ($q) => $q->select(['id', 'quiz_id', 'primary_lesson_id', 'question_type', 'question_text', 'question_data', 'points', 'order_number'])->orderBy('order_number')])->firstOrFail()`: Menggunakan proyeksi `select()` eksplisit dan **tidak** melakukan *eager-load* `answerKey` maupun menyertakan kolom `explanation` agar kunci jawaban tidak pernah muncul di HTML atau payload `data-page` Inertia.
+  - `$unit->quiz()->firstOrFail()`: Memastikan unit target benar-benar memiliki kuis.
+  - `QuizAttempt::where('id', $validated['attempt_id'])->where('user_id', $profile->id)->where('quiz_id', $quiz->id)->firstOrFail()`: Validasi kepemilikan percobaan di level query agar pelajar tidak bisa mengirim jawaban atas `attempt_id` milik pelajar lain atau milik bagian lain (menghasilkan 404 jika tidak cocok).
+
+#### 2. `resources/js/Pages/Learner/QuizPlayer.jsx`
+
+- **Fungsi & Tujuan:** Menyediakan antarmuka pengerjaan Kuis Bagian bebas distraksi di atas `FocusLayout` yang mendukung keempat tipe soal terstruktur serta menampilkan layar hasil evaluasi, lencana XP, notifikasi pembukaan bagian baru, rekomendasi remedial wajib, dan pembahasan per soal.
+- **Penjelasan Kode:**
+  - **Props & State:** Menerima `unit`, `quiz`, `attempt`, dan `questions`, serta membaca `flash?.quiz_result` dan `errors` dari `usePage().props`. State lokal menyimpan `answers` (peta `{ [questionId]: responseData }`), `confirmError` (pesan validasi lokal bila ada soal kosong), dan `submitting` (status kirim untuk menonaktifkan input).
+  - **Kalkulasi Progres & Pengiriman (`handleSubmit`):** `answeredCount` menghitung soal yang sudah terisi untuk menggerakkan bilah progres `FocusLayout`. Sebelum mengirim, `handleSubmit` memeriksa `answeredCount < questions.length`; jika lengkap, ia membentuk array `payload` (`question_id`, `response_data`) dan mengirim `router.post('/learner/quizzes/${unit.id}/submit', ...)` dengan `preserveScroll: true` dan reset `submitting` di `onFinish`.
+  - **Mode Hasil Evaluasi (`quizResult` ada):**
+    - Menampilkan `StatusBadge` dengan label eksplisit (`Lulus Kuis Bagian` / `Belum Lulus Kuis Bagian`), skor akhir, lencana `+XP` dengan kontras aksesibel (`bg-accent text-ink`), serta pesan pembukaan `unlocked_next_unit`.
+    - Jika `quizResult.remedials?.length > 0`, merender kartu **Rekomendasi Remedial Wajib** yang menampilkan `priority_order`, `error_count`, judul pelajaran, dan tombol `Mulai Remedial` menuju `/learner/lessons/${r.lesson_id}?mode=remedial&assignment=${r.id}`.
+    - Menampilkan daftar **Pembahasan Jawaban** (`review_items`) lengkap dengan teks status (`Benar` / `Belum tepat`), perolehan poin, dan `explanation`, lalu tombol kembali ke `/learner`.
+  - **Mode Pengerjaan Soal (`quizResult` kosong):**
+    - Menampilkan header evaluasi dan navigasi cepat nomor soal (`#quiz-q-${idx + 1}`) yang berubah warna saat soal sudah terjawab.
+    - Merender tiap soal dan memilih komponen sesuai `q.question_type`: `WordOrder`, `MatchingPairs`, `FillBlank`, atau `MultipleChoice`. Soal yang belum dijawab saat gagal validasi ditandai bingkai `border-brand` dan teks `Belum dijawab`.
+    - Menampilkan pesan error validasi di elemen `role="alert"` serta tombol kirim `TactileButton` yang berubah label menjadi `Menilai Jawaban...` saat `submitting`.
 
 ### Checkpoint Verifikasi
 
@@ -797,15 +838,29 @@ test('unit quiz requires all 5 lessons, blocks retake until remedials complete, 
 
 ### Bedah Kode Penting
 
-1. **Alur penuh dari gagal kuis (`< 75`), remedial adaptif, hingga pembukaan Bagian berikutnya (`>= 75`)**:
-   - **Prasyarat pembukaan kuis:** `AccessControlService::canStartUnitQuiz()` memastikan Unit sudah terbuka di `unit_unlocks`, kuis berstatus `published`, dan seluruh 5 pelajaran dalam Unit berstatus `published` serta tercatat selesai (`learner_lesson_progress`). Sebelum semua syarat terpenuhi, akses ke `GET /learner/quizzes/{unit}` ditolak dengan status HTTP `422`.
-   - **Saat siswa gagal kuis (`score < 75`):** `QuizService::submitAttempt()` mencatat `QuizAttempt` dengan `status = failed`, lalu memanggil `RecommendationService::generateFromFailedQuiz()`. Seluruh `QuizResponse` yang salah (`is_correct = false`) dikelompokkan berdasarkan `primary_lesson_id`, diurutkan menurut jumlah kesalahan terbanyak (`error_count DESC`) lalu urutan pelajaran terkecil (`order_number ASC`), dan dibatasi maksimal 3 pelajaran untuk dibuatkan `RemedialAssignment` berstatus `pending`.
-   - **Pemblokiran kuis ulang otomatis:** Ketika pelajar mencoba membuka ulang `GET /learner/quizzes/{unit}`, `AccessControlService::activeRemedialsForUnit()` mengambil daftar remedial yang terikat pada `quiz_attempt_id` terakhir. Selama masih ada remedial dengan status selain `completed`, `canStartUnitQuiz()` mengembalikan `allowed = false` sehingga kuis ulang diblokir (`422`).
-   - **Pengerjaan mode remedial (`?mode=remedial&assignment={id}`):** Pelajar menekan tombol `Mulai Remedial` di `QuizPlayer.jsx` (atau di jalur belajar) menuju `/learner/lessons/{lesson}?mode=remedial&assignment={id}`. Di `LessonController@show`, parameter `mode=remedial` memvalidasi bahwa `RemedialAssignment` milik profil dan pelajaran tersebut ada, lalu `LearningService::startOrResumeAttempt()` mengubah status `RemedialAssignment` dari `pending` ke `in_progress` dan membuat `LessonAttempt` bertipe `remedial`.
-   - **Penyelesaian remedial dan perolehan `+5 XP`:** Setelah menjawab latihan dan mengirim `POST /learner/lessons/{lesson}/finish` dengan skor minimal `75`, `LearningService::finishAttempt()` memperbarui `RemedialAssignment` menjadi `status = completed` (`completed_at = now()`) dan memberikan `+5 XP` (`XpActivityType::Remedial`) secara idempoten per `(user_id, activity_type, reference_id)` tanpa menimpa skor terbaik reguler di `learner_lesson_progress`.
-   - **Kuis terbuka kembali dan membuka Bagian berikutnya (`score >= 75`):** Setelah seluruh tugas remedial pada percobaan terakhir berstatus `completed`, `canStartUnitQuiz()` kembali mengizinkan akses ke `GET /learner/quizzes/{unit}` dan `QuizService::startOrResumeAttempt()` membuat `QuizAttempt` bernomor urut berikutnya (`attempt_number = 2`). Saat pelajar mengirim jawaban dan memperoleh skor `>= 75`, `QuizService::submitAttempt()` menandai percobaan `passed`, membuka Bagian berikutnya (`order_number + 1`) di `unit_unlocks` melalui `UnitUnlock::firstOrCreate()`, memberikan `+25 XP` (`XpActivityType::Quiz`), serta mengevaluasi lencana baru. Pada skenario `QuizAndRemedialTest`, total XP yang terkumpul menjadi `40` (`3 x 5 XP` dari 3 remedial ditambah `25 XP` dari kuis bagian).
-2. **Pemisahan rute Admin dan Learner menggunakan alias**:
-   - Di `routes/web.php`, `Learner\QuizController` diimpor sebagai `LearnerQuizController` agar tetap terpisah jelas dari `Admin\QuizController` (`AdminQuizController`) yang berada di grup rute `/admin`.
+#### 1. `routes/web.php`
+
+- **Fungsi & Tujuan:** Menghubungkan URL Kuis Bagian Pelajar ke `Learner\QuizController` di bawah proteksi autentikasi dan RBAC peran `learner`.
+- **Penjelasan Kode:**
+  - `use App\Http\Controllers\Learner\QuizController as LearnerQuizController;`: Memberikan alias pada controller kuis Pelajar agar tidak bentrok dengan `Admin\QuizController` (`AdminQuizController`) yang didaftarkan pada Modul 08.
+  - Grup `Route::middleware(['auth', 'role:learner'])->prefix('learner')->name('learner.')`: Memastikan hanya pengguna aktif berstatus `learner` yang dapat mengakses rute kuis; peran lain otomatis ditolak `403` oleh middleware `EnsureUserHasRole`.
+  - `GET /quizzes/{unit}` (`learner.quizzes.show`) memuat pemutar kuis melalui `show`, sedangkan `POST /quizzes/{unit}/submit` (`learner.quizzes.submit`) memproses pengiriman jawaban melalui `submit`.
+
+#### 2. `tests/Feature/QuizAndRemedialTest.php`
+
+- **Fungsi & Tujuan:** Pengujian fitur *end-to-end* berbasis Pest yang memverifikasi keseluruhan siklus hidup Kuis Bagian dan Remedial Adaptif dari kondisi terkunci hingga pembukaan Bagian 2 dan akumulasi XP.
+- **Penjelasan Kode:**
+  - **Persiapan Data:** Menjalankan `InitialCurriculumSeeder` dan `BadgeSeeder`, mendaftarkan akun pelajar baru via `POST /register`, lalu menerbitkan seluruh 5 pelajaran di Bagian 1 (masing-masing dengan 1 aktivitas latihan + 1 soal PG + kunci jawaban `'A'`) serta 15 soal Kuis Bagian 1 (3 soal per `primary_lesson_id`) berstatus `Published`.
+  - **Fase 1 — Prasyarat 5 Pelajaran:** Mengakses `GET /learner/quizzes/{$unit1->id}` sebelum 5 pelajaran selesai dan memastikan ditolak dengan HTTP `422`. Setelah 5 baris `LearnerLessonProgress` berstatus `completed` dibuat, akses kuis menjadi `200 OK`.
+  - **Fase 2 — Gagal Kuis & Pemblokiran Ulang:** Mengirim seluruh 15 jawaban salah (`selected_option: 'B'`) ke `POST /learner/quizzes/{$unit1->id}/submit`, memverifikasi flash `quiz_result` berstatus `'failed'`, terbentuk tepat `3` `RemedialAssignment`, dan percobaan membuka ulang kuis langsung diblokir `422`.
+  - **Fase 3 — Penyelesaian 3 Remedial (`+5 XP` per remedial):** Untuk setiap tugas remedial, membuka `/learner/lessons/{lesson_id}?mode=remedial&assignment={id}`, mengirim jawaban benar `'A'` ke `/responses` lalu memanggil `/finish`, memverifikasi status `'passed'`, `xp_awarded === 5`, status remedial menjadi `RemedialStatus::Completed`, serta `best_score` reguler tetap `100.0`.
+  - **Fase 4 — Lulus Kuis & Pembukaan Bagian 2:** Setelah seluruh remedial selesai, akses kuis kembali `200 OK` (membuat `attempt_number = 2`). Mengirim 15 jawaban benar menghasilkan status `'passed'`, `xp_awarded === 25`, terbukanya Bagian 2 di `unit_unlocks`, dan total XP di `xp_transactions` tepat `40` (`3 × 5 + 25`).
+- **Breakdown Query & Transaksi:**
+  - `Unit::where('order_number', 1/2)->firstOrFail()`, `Lesson::where('unit_id', $unit1->id)->orderBy('order_number')->get()`, dan `UnitQuiz::where('unit_id', $unit1->id)->firstOrFail()`: Mengambil entitas kurikulum hasil seeder.
+  - `LearnerLessonProgress::create([...])`: Menyimulasikan penyelesaian 5 pelajaran reguler dengan `best_score = 100`.
+  - `QuizAttempt::firstOrFail()` dan `QuizAttempt::orderByDesc('attempt_number')->firstOrFail()`: Memverifikasi pembuatan percobaan pertama dan percobaan ulang bernomor urut berikutnya.
+  - `RemedialAssignment::where('user_id', $user->id)->get()` & `LessonAttempt::where('remedial_assignment_id', $remedial->id)->firstOrFail()`: Memastikan batas maksimal 3 remedial dan keterikatan percobaan pelajaran mode remedial pada `remedial_assignment_id`.
+  - `UnitUnlock::where('user_id', $user->id)->where('unit_id', $unit2->id)->exists()` dan `XpTransaction::where('user_id', $user->id)->sum('xp_amount')`: Memverifikasi efek samping transaksi kelulusan kuis di database.
 
 ### Checkpoint Verifikasi
 

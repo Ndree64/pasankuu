@@ -285,9 +285,29 @@ class LearningService
 
 ### Bedah Kode Penting
 
-- **Pemberian XP secara atomik dan sekali seumur hidup:** Di dalam `finishAttempt()`, pembaruan status `LessonAttempt`, pencatatan `LearnerLessonProgress` atau `RemedialAssignment`, pemanggilan `awardXpOnce()`, dan pengecekan lencana (`checkAndAwardBadges()`) seluruhnya dibungkus satu `DB::transaction()`. Karena `awardXpOnce()` memeriksa keberadaan transaksi berdasarkan `user_id`, `activity_type`, dan `reference_id`, pengulangan pelajaran yang sudah lulus akan mengembalikan `xp_awarded = 0`.
-- **Pembahasan soal hanya muncul setelah selesai:** Di `submitResponse()`, umpan balik per soal hanya mengembalikan `is_correct`, `earned_points`, `max_points`, dan `explanation` setelah jawaban dikirim. Saat `finishAttempt()` berhasil, `review_items` ikut dikembalikan sebagai ringkasan pembahasan seluruh soal.
-- **Pelurusan nilai `best_score`:** Pada percobaan reguler yang lulus, `best_score` dihitung menggunakan `max((float) ($existingProgress->best_score ?? 0), $score)` agar pengulangan pelajaran tidak pernah menurunkan skor terbaik yang sudah dicapai pelajar.
+#### 1. `app/Services/LearningService.php`
+- **Fungsi & Tujuan:** Menjadi layanan inti untuk seluruh siklus pengerjaan satu pelajaran oleh Pelajar (baik mode `regular` maupun `remedial`): memulai/melanjutkan percobaan, mencatat penyelesaian aktivitas, menilai jawaban per soal di server, serta menutup percobaan secara atomik bersama kelulusan, XP, dan lencana.
+- **Penjelasan Kode:**
+  - `__construct(ScoringService $scoringService, GamificationService $gamificationService)`: Menerima kedua layanan inti melalui *constructor dependency injection* agar logika penilaian dan gamifikasi tetap terpusat.
+  - `startOrResumeAttempt(Profile $profile, Lesson $lesson, string $mode = 'regular', ?RemedialAssignment $remedial = null): LessonAttempt`: Mencari percobaan berstatus `AttemptStatus::InProgress` yang cocok dengan kombinasi `(user_id, lesson_id, attempt_type, remedial_assignment_id)`. Jika mode `remedial` dan status tugas remedial masih `Pending`, statusnya otomatis dinaikkan menjadi `InProgress`. Jika belum ada percobaan aktif, membuat baris `LessonAttempt` baru dengan `attempt_number` berurutan dan `content_version` pelajaran saat ini.
+  - `completeActivity(Profile $profile, Lesson $lesson, LessonActivity $activity, LessonAttempt $attempt): void`: Menandai aktivitas (materi atau latihan) selesai pada `LessonActivityProgress` dengan kunci komposit yang menyertakan `progress_type` dan `remedial_assignment_id`, sehingga penyelesaian mode remedial tidak menimpa catatan mode reguler.
+  - `submitResponse(LessonAttempt $attempt, LessonQuestion $question, array $responseData): array`:
+    1. Menolak pengiriman jika `$attempt->status !== AttemptStatus::InProgress` melalui `ValidationException`.
+    2. Menilai jawaban di server dengan `$this->scoringService->gradeQuestion($question, $responseData)` (yang baru memuat `answerKey` di sisi server).
+    3. Menyimpan jawaban ke `LessonResponse`, lalu mengecek apakah jumlah soal terjawab pada aktivitas tersebut sudah menyamai total soalnya; jika ya, otomatis memanggil `completeActivity()`.
+    4. Mengembalikan umpan balik (`is_correct`, `earned_points`, `max_points`, `explanation`) yang baru aman dilihat Pelajar setelah jawaban dikirim.
+  - `finishAttempt(LessonAttempt $attempt): array`:
+    1. Memverifikasi bahwa seluruh aktivitas bertipe `ActivityType::Material` dengan `is_required = true` telah diselesaikan, dan seluruh soal dari aktivitas `ActivityType::Exercise` telah dijawab (jika belum, melempar `ValidationException`).
+    2. Menghitung skor akhir dengan `ScoringService::calculatePercentage($earnedPoints, $maxPoints)` (atau `100.0` jika pelajaran hanya berisi materi tanpa soal), lalu menentukan kelulusan berdasarkan ambang domain `$passed = $score >= 75.0`.
+    3. Memperbarui `LessonAttempt` (`score`, `status`, `completed_at`).
+    4. Jika lulus mode `regular`: memperbarui `LearnerLessonProgress` dengan `best_score = max(...)` agar pengulangan tidak menurunkan skor terbaik, mencatat `completed_content_version`, mempertahankan `completed_at` pertama kali lulus, lalu memanggil `awardXpOnce(..., XpActivityType::Lesson, $lesson->id, 10)`.
+    5. Jika lulus mode `remedial`: menandai `RemedialAssignment` berstatus `RemedialStatus::Completed`, lalu memanggil `awardXpOnce(..., XpActivityType::Remedial, $lesson->id, 5)`.
+    6. Mengecek lencana baru lewat `checkAndAwardBadges($profile)` (hanya saat `$passed`) dan menyusun `review_items` berisi pembahasan seluruh soal.
+- **Breakdown Query & Transaksi:**
+  - `DB::transaction(...)` pada `startOrResumeAttempt()`: Membungkus query `LessonAttempt::where(...)->first()`, pembaruan `$remedial->update(['status' => RemedialStatus::InProgress])`, perhitungan `LessonAttempt::where('user_id', ...)->where('lesson_id', ...)->max('attempt_number') + 1`, dan `LessonAttempt::create([...])` agar nomor urut percobaan dan transisi status remedial konsisten.
+  - `LessonActivityProgress::updateOrCreate([...], ['status' => 'completed', 'completed_at' => now()])` pada `completeActivity()`: Bersifat idempoten saat Pelajar menekan "Tandai Selesai" ulang pada aktivitas yang sama.
+  - `DB::transaction(...)` pada `submitResponse()`: Membungkus `LessonResponse::updateOrCreate(['attempt_id' => ..., 'question_id' => ...], [...])` bersama dua query agregasi `$activity->questions()->count()` dan `LessonResponse::where('attempt_id', $attempt->id)->whereIn('question_id', $activity->questions()->pluck('id'))->count()` agar penandaan selesai aktivitas latihan sinkron dengan penyimpanan jawaban.
+  - `DB::transaction(...)` pada `finishAttempt()`: Membungkus seluruh alur kelulusan—mulai dari `$attempt->lesson()->with(['activities.questions'])->firstOrFail()`, `LessonActivityProgress::where(...)->pluck('activity_id')`, `LessonResponse::where('attempt_id', $attempt->id)->get()->keyBy('question_id')`, `$attempt->update([...])`, `LearnerLessonProgress::updateOrCreate([...])` / `RemedialAssignment::where('id', ...)->update([...])`, hingga `awardXpOnce()` dan `checkAndAwardBadges()`. Aturan domain: tidak pernah ada status lulus tanpa XP atau XP tanpa status lulus, dan XP dilindungi anti-duplikasi oleh `awardXpOnce()`.
 
 ### Checkpoint Verifikasi
 
@@ -800,9 +820,36 @@ export default function LearningPath({ units, summary }) {
 
 ### Bedah Kode Penting
 
-- **Pencegahan kelulusan basi akibat revisi konten (`completed_content_version`):** Pada `LearningPathController`, `$isCompleted` hanya bernilai `true` jika `completed_content_version` di `LearnerLessonProgress` sama dengan `content_version` pelajaran yang sedang `published`. Ketika Admin mengedit pelajaran yang sudah terbit, versi konten naik dan pelajar melihat simpul menjadi aktif kembali.
-- **Status tidak hanya mengandalkan warna:** Di `LearningPath.jsx`, setiap simpul `LessonNode` dan `QuizNode` memadukan warna (`tactile-success`, `tactile-accent`, `tactile-locked`), ikon berbeda (`Check`, `Play`, `Clock`, `Lock`, `Trophy`), badge teks `MULAI` atau `KUIS UNIT`, serta atribut `aria-label` yang deskriptif.
-- **Tata letak zig-zag responsif:** Konstanta `ZIGZAG_OFFSETS` memakai prefix `sm:` (`sm:translate-x-10`, `sm:-translate-x-8`, `sm:translate-x-8`) sehingga pada layar ponsel sempit seluruh simpul tetap sejajar di tengah tanpa horizontal overflow.
+#### 1. `app/Http/Controllers/Learner/LearningPathController.php`
+- **Fungsi & Tujuan:** Menjadi controller tipis untuk halaman beranda Pelajar (`/learner`), menyusun status setiap unit, simpul pelajaran, simpul kuis, kartu remedial aktif, serta ringkasan level/XP/progres kurikulum sebelum dirender oleh `Learner/LearningPath`.
+- **Penjelasan Kode:**
+  - `__construct(AccessControlService $accessControlService, GamificationService $gamificationService)`: Mendelegasikan seluruh aturan akses dan gamifikasi ke lapisan service.
+  - `index(Request $request): Response`:
+    1. Mengambil seluruh unit `ContentStatus::Published` beserta relasi `lessons` dan `quiz`, progres kelulusan pelajaran milik Pelajar (`$completedProgress`), dan daftar `quiz_id` yang sudah lulus (`$passedQuizIds`).
+    2. Untuk setiap unit, memetakan setiap pelajaran menjadi salah satu dari 4 `node_status`: `unpublished` (belum terbit), `completed` (terbit & `completed_content_version === content_version`), `active` (unit terbuka & lolos `isLessonUnlocked()`), atau `locked`. Pengecekan `completed_content_version` mencegah kelulusan basi saat Admin merevisi pelajaran yang sudah terbit.
+    3. Menghitung status kuis bagian (`unpublished`, `completed`, `active`, `remedial_blocked`, atau `locked`) menggunakan `canStartUnitQuiz()` dan `activeRemedialsForUnit()`. Jika ada remedial aktif, mengambil `latest_failed_score` dari `QuizAttempt` sumber remedial tersebut.
+    4. Menghitung ringkasan `total_xp`, info level (`calculateLevelInfo($totalXp)`), serta rasio `completed_lessons` terhadap `total_lessons` (hanya menghitung pelajaran `published`), lalu mengirimkannya ke `Inertia::render('Learner/LearningPath', ...)`.
+- **Breakdown Query & Transaksi:**
+  - `Unit::with(['lessons' => fn ($q) => $q->orderBy('order_number'), 'quiz'])->where('status', ContentStatus::Published)->orderBy('order_number')->get()`: Hanya memuat unit berstatus `published` sesuai aturan domain bahwa konten belum terbit tidak tampil ke Pelajar, sekaligus eager-load `lessons` terurut dan `quiz` untuk menghindari N+1 query.
+  - `LearnerLessonProgress::where('user_id', $profile->id)->where('status', 'completed')->get()->keyBy('lesson_id')`: Memuat seluruh progres selesai dalam satu query lalu mengindeksnya berdasarkan `lesson_id` agar lookup per pelajaran berjalan $O(1)$ di memori.
+  - `QuizAttempt::where('user_id', $profile->id)->where('status', AttemptStatus::Passed)->pluck('quiz_id')->unique()`: Mengambil ID unik kuis yang sudah lulus untuk menandai simpul kuis `completed`.
+  - `QuizAttempt::find($activeRemedials->first()->quiz_attempt_id)?->score`: Dijalankan secara kondisional hanya ketika unit memiliki remedial aktif untuk menampilkan skor kuis gagal terakhir pada kartu remedial.
+  - Controller ini bersifat baca-saja (*read-only*) tanpa mutasi database maupun `DB::transaction()`, serta sama sekali tidak menyentuh relasi `questions` maupun `answerKey`.
+
+#### 2. `resources/js/Pages/Learner/LearningPath.jsx`
+- **Fungsi & Tujuan:** Merender beranda jalur belajar vertikal zig-zag untuk Pelajar lengkap dengan banner per bagian, simpul pelajaran, simpul kuis, kartu rekomendasi remedial adaptif, dan panel kanan (`rightRail`) berisi ringkasan gamifikasi.
+- **Penjelasan Kode:**
+  - `ZIGZAG_OFFSETS`: Array kelas offset responsif (`translate-x-0`, `sm:translate-x-10`, `sm:-translate-x-8`, `sm:translate-x-8`, `translate-x-0`) berprefix `sm:` agar pada layar ponsel sempit seluruh simpul tetap lurus di tengah tanpa horizontal overflow.
+  - Sub-komponen `LessonNode({ unitOrder, lesson, index })`: Merender lingkaran simpul sesuai `lesson.node_status`:
+    - `completed`: `<Link>` menuju `/learner/lessons/${lesson.id}` dengan kelas `tactile-success` dan ikon `Check`.
+    - `active`: Badge teks `MULAI` + `<Link>` berukuran `84x84px` (`tactile-accent`, ikon `Play` berwarna `text-ink`).
+    - `unpublished`: Elemen non-interaktif bergaris putus-putus dengan ikon `Clock` dan teks `Segera hadir (dalam validasi)`.
+    - `locked`: Elemen non-interaktif `tactile-locked` dengan ikon `Lock`.
+  - Sub-komponen `QuizNode({ unit })`: Merender simpul evaluasi kuis dengan ikon `Trophy` untuk status `active` (badge `KUIS UNIT` menuju `/learner/quizzes/${unit.id}`), `completed`, `unpublished`, `remedial_blocked` (menampilkan teks keterangan terkunci sementara), atau `locked`.
+  - Komponen utama `LearningPath({ units, summary })`:
+    - Membangun `rightRail` berisi kartu tingkat/XP (`ProgressBar` tone `accent`, badge `bg-accent text-ink`) dan kartu progres kurikulum (`ProgressBar` tone `success`, tombol `TactileButton` ke `/learner/kamus` dengan `min-h-11`).
+    - Menampilkan `<EmptyState />` bila `units.length === 0`, atau merender daftar `<section>` tiap unit beserta kartu remedial (`unit.active_remedials`) yang memuat prioritas, jumlah kesalahan, skor kuis terakhir, dan tombol **Mulai Remedial** menuju `/learner/lessons/${r.lesson_id}?mode=remedial&assignment=${r.id}`.
+  - **Aksesibilitas:** Status tidak hanya mengandalkan warna (memadukan warna, ikon berbeda, teks label, dan `aria-label` deskriptif pada setiap simpul), teks di atas `--color-accent` memakai `text-ink`, dan seluruh tombol interaktif memenuhi target sentuh ≥ 44px (`min-h-11` hingga `84px`).
 
 ### Checkpoint Verifikasi
 
@@ -1405,9 +1452,41 @@ export default function LessonPlayer({
 
 ### Bedah Kode Penting
 
-- **Proyeksi kolom eksplisit mencegah kebocoran ke atribut `data-page` HTML:** Pada `LessonController::show()`, relasi `activities.questions` di-load dengan `select(['id', 'activity_id', 'question_type', 'question_text', 'question_data', 'points', 'order_number'])` dan relasi `answerKey` tidak pernah dimuat. Selain itu, saat membangun `$activitiesPayload`, setiap soal dipetakan ulang secara eksplisit ke 6 properti saja (`id`, `question_type`, `question_text`, `question_data`, `points`, `order_number`), tanpa `answer_key` maupun `explanation`. Mengapa ini krusial? Inertia.js menyisipkan seluruh `props` halaman ke dalam atribut `data-page` pada elemen `<div id="app" data-page="...">` di HTML awal maupun respons JSON XHR. Jika controller mengirim model Eloquent mentah atau melakukan *eager-load* `answerKey`, kunci jawaban dapat dibaca langsung lewat View Source atau DevTools Network sebelum pelajar menjawab satu soal pun.
-- **Verifikasi kepemilikan attempt di setiap aksi POST:** Pada `completeActivity()`, `storeResponse()`, dan `finish()`, controller selalu memeriksa `LessonAttempt::where('id', $validated['attempt_id'])->where('user_id', $profile->id)->where('lesson_id', $lesson->id)->firstOrFail()`, serta memastikan `$activity` atau `$question` benar-benar milik `$lesson`. Pelajar tidak bisa memanipulasi `attempt_id` milik pengguna atau pelajaran lain.
-- **Kesesuaian kunci jawaban saat evaluasi ulang:** Kunci jawaban pada `lesson_question_answer_keys` baru di-query di server oleh `ScoringService::gradeQuestion()` ketika `storeResponse()` memanggil `LearningService::submitResponse()`, sehingga `explanation` dan status kebenaran hanya dikirim via flash session setelah jawaban dikirimkan.
+#### 1. `app/Http/Controllers/Learner/LessonController.php`
+- **Fungsi & Tujuan:** Mengatur seluruh endpoint HTTP untuk pemutar pelajaran Pelajar (`/learner/lessons/{lesson}` dan aksi `completeActivity`, `storeResponse`, `finish`), menegakkan gerbang akses, serta menjamin kunci jawaban tidak pernah keluar ke browser Pelajar.
+- **Penjelasan Kode:**
+  - `show(Request $request, Lesson $lesson): Response`:
+    1. Menolak pelajaran yang belum `ContentStatus::Published` dengan HTTP `404`.
+    2. Menentukan mode (`remedial` atau `regular`): pada mode `remedial` memverifikasi kepemilikan `RemedialAssignment`; pada mode `regular` memeriksa `AccessControlService::isLessonUnlocked()` dan mengembalikan HTTP `403` jika pelajaran sebelumnya belum lulus.
+    3. Memulai atau melanjutkan percobaan melalui `LearningService::startOrResumeAttempt()`.
+    4. Memuat aktivitas materi beserta kosakata/contoh dan aktivitas latihan dengan proyeksi kolom eksplisit, lalu memetakan `$activitiesPayload` secara manual ke 6 properti soal aman saja (`id`, `question_type`, `question_text`, `question_data`, `points`, `order_number`)—**tanpa** `answer_key` maupun `explanation`—sebelum dikirim ke `Inertia::render('Learner/LessonPlayer', ...)`. Ini krusial karena Inertia menyisipkan seluruh `props` ke atribut `data-page` pada HTML awal dan payload JSON XHR.
+  - `completeActivity(Request $request, Lesson $lesson, LessonActivity $activity): RedirectResponse`: Memvalidasi `attempt_id` (UUID), memastikan kepemilikan percobaan serta kecocokan `$activity->lesson_id === $lesson->id` (`404` jika tidak cocok), lalu memanggil `LearningService::completeActivity()` dan `return back()`.
+  - `storeResponse(Request $request, Lesson $lesson): RedirectResponse`: Memvalidasi `attempt_id`, `question_id`, dan `response_data` (array), memastikan kepemilikan percobaan dan bahwa soal milik `$lesson`, memanggil `LearningService::submitResponse()` (di sinilah `ScoringService` baru me-load `answerKey` di server), lalu mengembalikan umpan balik lewat flash session `lesson_feedback`.
+  - `finish(Request $request, Lesson $lesson): RedirectResponse`: Memvalidasi `attempt_id`, memverifikasi kepemilikan percobaan, memanggil `LearningService::finishAttempt()`, lalu mengembalikan ringkasan skor, XP, lencana, dan pembahasan lewat flash session `lesson_result`.
+- **Breakdown Query & Transaksi:**
+  - `RemedialAssignment::where('id', $assignmentId)->where('user_id', $profile->id)->where('lesson_id', $lesson->id)->firstOrFail()` pada `show()`: Mencegah Pelajar memakai `assignment` milik pengguna atau pelajaran lain.
+  - `$lesson->load([... 'activities.questions' => fn ($q) => $q->select(['id', 'activity_id', 'question_type', 'question_text', 'question_data', 'points', 'order_number'])->orderBy('order_number')])`: Query proyeksi kolom eksplisit yang **dilarang** me-load relasi `answerKey` dan sengaja tidak mengambil kolom `explanation` demi aturan keamanan kunci jawaban.
+  - `LessonActivityProgress::where('user_id', ...)->where('lesson_id', ...)->where('progress_type', $mode)->where('remedial_assignment_id', $remedial?->id)->where('status', 'completed')->pluck('activity_id')`: Memuat daftar ID aktivitas selesai yang sesuai dengan mode percobaan saat ini.
+  - `LessonResponse::where('attempt_id', $attempt->id)->get(['question_id', 'response_data', 'is_correct', 'earned_points'])->keyBy('question_id')`: Memulihkan jawaban yang sudah dikirim saat Pelajar melanjutkan percobaan `InProgress`.
+  - `LessonAttempt::where('id', $validated['attempt_id'])->where('user_id', $profile->id)->where('lesson_id', $lesson->id)->firstOrFail()` (di `completeActivity`, `storeResponse`, `finish`) serta `LessonQuestion::where('id', $validated['question_id'])->whereHas('activity', fn ($q) => $q->where('lesson_id', $lesson->id))->firstOrFail()` (di `storeResponse`): Mencegah manipulasi ID lintas pengguna atau lintas pelajaran. Seluruh transaksi `DB::transaction()` dikelola di dalam `LearningService`.
+
+#### 2. `resources/js/Pages/Learner/LessonPlayer.jsx`
+- **Fungsi & Tujuan:** Menyediakan antarmuka pemutar pelajaran terfokus (`FocusLayout`) satu aktivitas per langkah untuk materi maupun 4 jenis soal latihan, lengkap dengan umpan balik instan per soal dan layar hasil akhir pelajaran.
+- **Penjelasan Kode:**
+  - **Props & Flash:** Menerima `lesson`, `attempt`, `activities`, `completed_activity_ids`, `submitted_responses`, `mode`, serta membaca `flash.lesson_feedback` dan `flash.lesson_result` dari `usePage().props`.
+  - **State Lokal:**
+    - `stepIndex` (`useState(0)`): Indeks aktivitas yang sedang aktif.
+    - `answers` (`useState(() => ...)`): Diinisialisasi dari `submitted_responses` agar jawaban sebelumnya langsung terisi saat sesi dilanjutkan (*resume*).
+    - `submitting` (`useState(false)`): Mengunci tombol aksi selama request Inertia berlangsung untuk mencegah submit ganda.
+  - **Handler:**
+    - `handleCompleteMaterial()`: Mengirim `POST /learner/lessons/${lesson.id}/activities/${current.id}/complete` dengan `preserveScroll: true`, lalu otomatis memajukan `stepIndex` saat sukses.
+    - `handleSubmitQuestion(questionId)`: Mengirim `POST /learner/lessons/${lesson.id}/responses` berisi `attempt_id`, `question_id`, dan `response_data` untuk satu soal.
+    - `handleFinishLesson()`: Mengirim `POST /learner/lessons/${lesson.id}/finish` untuk memicu perhitungan skor akhir, kelulusan, XP, dan lencana di server.
+  - **Rendering & Kondisi:**
+    - `renderQuestion(q)`: Memilih komponen soal berdasarkan `q.question_type` (`WordOrder`, `MatchingPairs`, `FillBlank`, atau `MultipleChoice`), menampilkan `StatusBadge` jika sudah tersimpan, merender kotak umpan balik `lessonFeedback` (ikon `CheckCircle2`/`AlertCircle`, skor, dan `explanation`), serta tombol **Periksa Jawaban** (`disabled={submitting || !answers[q.id]}`).
+    - `allCurrentQuestionsSubmitted`: Memastikan tombol **Lanjut ke Aktivitas Berikutnya** atau **Selesaikan Pelajaran** baru aktif setelah seluruh soal pada langkah latihan saat ini terkirim ke server.
+    - Tiga cabang tampilan utama di dalam `FocusLayout`: (1) `<EmptyState />` jika `totalSteps === 0`, (2) kartu hasil `lessonResult` (skor `/ 100`, badge kelulusan, `+XP`, daftar `new_badges`, `review_items`, dan tombol **Ulangi Latihan** jika belum lulus), atau (3) tampilan langkah aktif (kartu materi dengan catatan/kosakata/contoh kalimat, atau daftar soal latihan) beserta tombol navigasi **Sebelumnya** dan tombol lanjut/selesai.
+  - **Aksesibilitas:** Memakai `FocusLayout` dengan progress bar dinamis (tone `accent` untuk remedial, `success` untuk reguler), target sentuh `min-h-11`, ikon pendamping status (`CheckCircle2`, `AlertCircle`, `Sparkles`, `BookOpen`, `RotateCcw`), dan kontras `bg-accent text-ink` pada badge XP.
 
 ### Checkpoint Verifikasi
 
@@ -1573,8 +1652,29 @@ test('unpublished lessons are hidden from learner and answer keys never appear i
 
 ### Bedah Kode Penting
 
-- **Audit konten mentah HTML di luar `assertInertia`:** Pengujian `LessonLearningAndSecurityTest` tidak hanya memakai `assertInertia(...)->missing(...)`, tetapi juga memeriksa `$response->getContent()` secara langsung agar yakin tidak ada string `DO_NOT_LEAK` maupun `correct_option` yang bocor ke markup HTML atau atribut `data-page`.
-- **Verifikasi perilaku percobaan berulang:** Pada percobaan kedua (`$attempt2Id`), aktivitas materi tidak perlu ditandai selesai ulang apabila `Learner` sudah menyelesaikan materi atau langsung mengerjakan latihan, dan kelulusan pertama langsung menganugerahkan `+10 XP`. Pada percobaan ketiga (`$attempt3Id`), kelulusan tetap tercatat sebagai `passed` tetapi `xp_awarded` bernilai `0` karena dijaga oleh `GamificationService::awardXpOnce()`. (Catatan: pada percobaan kedua dan ketiga, materi tidak perlu dikirim ulang karena pengecekan `LessonActivityProgress` di `LearningService::finishAttempt()` mencari status `completed` untuk kombinasi `user_id`, `lesson_id`, `progress_type`, dan `remedial_assignment_id` yang sama.)
+#### 1. `routes/web.php`
+- **Fungsi & Tujuan:** Menghubungkan endpoint jalur belajar dan pemutar pelajaran Pelajar ke `LearningPathController` dan `LessonController` di bawah proteksi autentikasi serta middleware peran `role:learner`.
+- **Penjelasan Kode:**
+  - Impor `LearningPathController` dan `LessonController` menggantikan rute placeholder `/learner` dari Modul 03.
+  - Grup `Route::middleware(['auth', 'role:learner'])->prefix('learner')->name('learner.')` memastikan seluruh 5 rute (`learner.home`, `learner.lessons.show`, `learner.lessons.activities.complete`, `learner.lessons.responses.store`, `learner.lessons.finish`) hanya bisa diakses oleh pengguna terautentikasi berstatus aktif dengan peran `learner` (pengguna lintas peran otomatis mendapat HTTP `403` dari `EnsureUserHasRole`).
+  - Route model binding `{lesson}` dan `{activity}` secara otomatis me-resolve UUID menjadi instance model Eloquent sebelum masuk ke controller.
+
+#### 2. `tests/Feature/LessonLearningAndSecurityTest.php`
+- **Fungsi & Tujuan:** Feature test *end-to-end* yang membuktikan 4 kontrak kritis domain sekaligus: konten `draft` tidak dapat diakses Pelajar (`404`), kunci jawaban & pembahasan tidak pernah bocor ke props Inertia maupun HTML mentah, percobaan gagal (< 75) memberi `0 XP`, dan kelulusan pertama memberi `+10 XP` sementara pengulangan lulus tetap `+0 XP`.
+- **Penjelasan Kode:**
+  - Helper `registerLearner($test, string $email)`: Mendaftarkan akun baru lewat `POST /register`, memverifikasi redirect ke `/learner`, dan mengembalikan instance `User` yang otomatis berperan `learner` dengan Bagian 1 terbuka.
+  - Test `unpublished lessons are hidden from learner and answer keys never appear in learner inertia props`:
+    1. Menjalankan `InitialCurriculumSeeder` dan `BadgeSeeder`, lalu memastikan akses ke Pelajaran 1.1 yang masih `draft` menghasilkan `assertNotFound()` (`404`).
+    2. Menambahkan 1 aktivitas materi dan 1 aktivitas latihan berisi soal pilihan ganda dengan `explanation` serta kunci rahasia `secret_marker => 'DO_NOT_LEAK'`, lalu menerbitkan pelajaran (`ContentStatus::Published`).
+    3. Mengakses `GET /learner/lessons/{lesson}` dan mengaudit dua lapis: (a) `assertInertia(...)->missing(...)` memastikan properti `answer_key` dan `explanation` tidak ada di props, dan (b) `expect($response->getContent())->not->toContain(...)` memeriksa HTML mentah (termasuk atribut `data-page`) agar string `DO_NOT_LEAK` dan `correct_option` benar-benar absen.
+    4. **Percobaan 1 (Gagal):** Menyelesaikan materi, menjawab opsi salah (`A`), memanggil `/finish`, dan memverifikasi flash `lesson_result` berisi `status = failed` dan `xp_awarded = 0`.
+    5. **Percobaan 2 (Lulus Pertama):** Membuka ulang pelajaran untuk membuat percobaan baru (`$attempt2Id`), menjawab opsi benar (`B`), memanggil `/finish`, dan memverifikasi `status = passed` serta `xp_awarded = 10`. Materi tidak perlu dikirim ulang karena `LessonActivityProgress` sudah mencatat penyelesaian untuk kombinasi `(user_id, lesson_id, progress_type, remedial_assignment_id)` yang sama.
+    6. **Percobaan 3 (Ulang Lulus):** Membuka ulang pelajaran (`$attempt3Id`), menjawab benar lagi, dan memverifikasi `status = passed` namun `xp_awarded = 0` berkat anti-duplikasi `GamificationService::awardXpOnce()`.
+- **Breakdown Query & Transaksi:**
+  - `Unit::where('order_number', 1)->firstOrFail()` dan `Lesson::where('unit_id', $unit1->id)->where('order_number', 1)->firstOrFail()`: Mengambil Pelajaran 1.1 hasil seeder.
+  - `$lesson1->activities()->create(...)`, `$matAct->material()->create(...)`, `$exAct->questions()->create(...)`, `$question->answerKey()->create(...)`, dan `$lesson1->update(['status' => ContentStatus::Published])`: Membangun struktur materi, soal, dan kunci jawaban rahasia secara nyata di database uji.
+  - `LessonAttempt::firstOrFail()` dan `LessonAttempt::orderByDesc('attempt_number')->firstOrFail()`: Mengambil ID percobaan terbaru yang dibuat secara transaksional oleh `LearningService::startOrResumeAttempt()` saat `GET /learner/lessons/{lesson}` dipanggil.
+  - `XpTransaction::where('user_id', $learner->id)->sum('xp_amount')`: Memverifikasi langsung di tabel `xp_transactions` bahwa total XP yang tercatat benar-benar `10` (tidak pernah bertambah menjadi `20` pada kelulusan ulang).
 
 ### Checkpoint Verifikasi
 

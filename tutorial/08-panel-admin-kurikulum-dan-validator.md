@@ -474,14 +474,44 @@ class SaveQuestionRequest extends FormRequest
 
 ### Bedah Kode Penting
 
-1. **Penguncian status dan kenaikan versi konten (`ContentValidationService`)**:
-   - `prepareForEdit()` selalu memanggil `ensureEditable()` terlebih dahulu. Jika status masih `PendingReview`, proses langsung melempar `ValidationException` sehingga baik UI maupun request langsung ditolak.
-   - `bumpVersionIfPublished()` menaikkan `content_version` dan mengembalikan status menjadi `Draft` secara atomik di dalam `DB::transaction()`. Dengan cara ini, materi yang sudah tayang tidak pernah diubah langsung di produksi tanpa verifikasi ulang Validator.
-   - `submitForReview()` pada `UnitQuiz` memeriksa jumlah soal antara 15 sampai 20 dan memastikan setiap soal memiliki `primary_lesson_id` yang benar-benar berada di `unit_id` milik kuis tersebut.
-   - `publish()` hanya mengizinkan konten berstatus `Approved`, dan pada `Lesson`, kosakata yang terkait disinkronkan melalui `syncLessonVocabulariesStatus()` agar status validasi kamus tetap konsisten.
-2. **Validasi silang struktur soal (`SaveQuestionRequest`)**:
-   - `resolveQuizUnitId()` mendeteksi apakah request berasal dari rute pembuatan soal kuis (`quiz` route parameter) atau pembaruan soal kuis (`question` route parameter). Jika ya, `primary_lesson_id` otomatis diwajibkan dan dibatasi hanya untuk pelajaran di bagian yang sama.
-   - Hook `after()` memeriksa integritas referensial di dalam JSON `question_data` dan `answer_key`: mencegah duplikasi ID opsi, memverifikasi `correct_option` atau `correct_choice` ada dalam daftar pilihan, memastikan pemetaan 1-ke-1 pada soal `Matching`, dan memastikan keberadaan `___` pada template `FillBlank`.
+#### 1. `app/Services/ContentValidationService.php`
+- **Fungsi & Tujuan:** Pusat logika domain untuk siklus hidup validasi konten (`Lesson` dan `UnitQuiz`) di Panel Admin dan Validator PASANKU. Service ini memastikan aturan transisi status (`draft -> pending_review -> approved / changes_requested -> published`), penguncian edit saat ditinjau, kenaikan versi otomatis saat konten terbit diubah, validasi prasyarat kuis bagian, serta sinkronisasi status kosakata pelajaran berjalan konsisten di server.
+- **Penjelasan Kode:**
+  - `ensureEditable(Lesson|UnitQuiz $model)`: Mengecek apakah `$model->status === ContentStatus::PendingReview`. Jika ya, langsung melempar `ValidationException` pada kunci `'status'` sehingga segala percobaan sunting saat antrean tinjauan ditolak keras di server.
+  - `bumpVersionIfPublished(Lesson|UnitQuiz $model)`: Jika status konten bukan `ContentStatus::Published`, method langsung berhenti (*early return*). Jika berstatus `Published`, `content_version` dinaikkan sebesar `1` dan `status` dikembalikan ke `ContentStatus::Draft` agar revisi konten terbit wajib melewati tinjauan Validator ulang.
+  - `prepareForEdit(Lesson|UnitQuiz $model)`: Helper komposit yang dipanggil di awal setiap aksi mutasi pada controller Admin; menjalankan `ensureEditable()` terlebih dahulu lalu `bumpVersionIfPublished()`.
+  - `submitForReview(Lesson|UnitQuiz $model, Profile $admin)`: Menolak pengajuan ganda jika status sudah `PendingReview`. Khusus untuk `UnitQuiz`, memvalidasi bahwa jumlah soal berada di rentang 15–20 soal dan setiap soal memiliki `primaryLesson` yang valid serta berada pada `unit_id` yang sama dengan kuis. Jika lolos, status model diubah ke `PendingReview`, kosakata pelajaran disinkronkan (bila `Lesson`), dan baris riwayat baru dibuat pada tabel `content_reviews` dengan `ReviewStatus::Pending`, `content_version`, `submitted_by`, dan `submitted_at`.
+  - `cancelReview(Lesson|UnitQuiz $model)`: Hanya mengizinkan pembatalan bila status konten `PendingReview`. Mengembalikan status konten ke `Draft`, memperbarui entri `ContentReview` berstatus `Pending` menjadi `ReviewStatus::ChangesRequested` dengan catatan pembatalan otomatis, serta mengembalikan kosakata pelajaran yang tadinya `PendingReview` ke `Draft`.
+  - `approve(ContentReview $review, Profile $validator, ?string $note = null)`: Memastikan `$review->status === ReviewStatus::Pending`. Menandai review sebagai `ReviewStatus::Approved` dengan `reviewed_by`, `review_note` (opsional), dan `reviewed_at`, mengubah status target (`$review->lesson ?? $review->quiz`) menjadi `ContentStatus::Approved`, serta menyinkronkan kosakata pelajaran ke `Approved`.
+  - `requestChanges(ContentReview $review, Profile $validator, string $note)`: Memvalidasi `$review->status === ReviewStatus::Pending` dan mewajibkan `trim($note) !== ''`. Menandai review dan konten target menjadi `ChangesRequested`, serta mengembalikan kosakata pelajaran berstatus `PendingReview` ke `ChangesRequested`.
+  - `publish(Lesson|UnitQuiz $model)`: Menegakkan aturan bahwa hanya konten berstatus `ContentStatus::Approved` yang boleh diterbitkan (`ContentStatus::Published`). Bila `Lesson`, memanggil `syncLessonVocabulariesStatus()` ke `Approved` agar kosakata yang terkait dipastikan konsisten.
+  - `syncLessonVocabulariesStatus(Lesson $lesson, ContentStatus $targetStatus, ?ContentStatus $onlyFrom = null)`: Method privat untuk menyelaraskan `validation_status` kosakata pada setiap aktivitas materi milik pelajaran. Menggunakan parameter opsional `$onlyFrom` agar transisi mundur hanya menyentuh kosakata dengan status tertentu, serta menjaga kosakata yang sudah `Approved` agar tidak diturunkan statusnya secara tidak sengaja.
+- **Breakdown Query & Transaksi:**
+  - `bumpVersionIfPublished()`: Membungkus `$model->update(['content_version' => ..., 'status' => ContentStatus::Draft])` di dalam `DB::transaction()` agar kenaikan versi dan perubahan status berlangsung atomik.
+  - `submitForReview()`: Untuk `UnitQuiz`, mengeksekusi query eager-loading terbatas `$model->questions()->with('primaryLesson:id,unit_id')->get()` untuk menghitung total soal dan memeriksa kesamaan `unit_id` tanpa N+1 query. Kemudian di dalam `DB::transaction()`, menjalankan `UPDATE` status model, sinkronisasi kosakata (jika `Lesson`), dan `ContentReview::create(...)` secara atomik sehingga tidak ada status `pending_review` tanpa rekaman antrean tinjauan.
+  - `cancelReview()`: Di dalam `DB::transaction()`, menjalankan `UPDATE` status model menjadi `Draft`, query mass-update `ContentReview::where($column, $model->id)->where('status', ReviewStatus::Pending)->update(...)`, dan pembaruan status kosakata terkait.
+  - `approve()` dan `requestChanges()`: Keduanya memakai `DB::transaction()` untuk memperbarui baris `content_reviews`, mengubah status `lesson` atau `quiz` target, dan menyinkronkan `vocabularies` dalam satu transaksi tunggal.
+  - `publish()`: Membungkus `UPDATE` status ke `Published` dan sinkronisasi kosakata di dalam `DB::transaction()`.
+  - `syncLessonVocabulariesStatus()`: Memanggil `$lesson->loadMissing('activities.material.vocabularies')` untuk menghindari query berulang jika relasi sudah dimuat, lalu mengeksekusi `$vocab->update(...)` hanya pada kosakata yang memenuhi kondisi filter `$onlyFrom` dan perlindungan status `Approved`.
+
+#### 2. `app/Http/Requests/Admin/SaveQuestionRequest.php`
+- **Fungsi & Tujuan:** `FormRequest` terpusat untuk memvalidasi payload pembuatan dan pembaruan soal latihan pelajaran (`LessonQuestion`) maupun soal kuis bagian (`QuizQuestion`) across 4 jenis soal terstruktur (`multiple_choice`, `word_order`, `matching`, `fill_blank`).
+- **Penjelasan Kode:**
+  - `authorize()`: Mengembalikan `true` karena otorisasi peran Admin sudah dijaga oleh middleware `role:admin` pada grup rute.
+  - `rules()`: Menetapkan aturan dasar (`question_type` sesuai enum `QuestionType`, `question_text`, `question_data`, `answer_key`, `explanation` opsional, `points` 1–100). Jika `resolveQuizUnitId()` mengembalikan UUID unit (artinya request ditujukan untuk soal kuis), aturan `primary_lesson_id` (`required`, `uuid`, dan `Rule::exists` pada unit terkait) otomatis ditambahkan. Selanjutnya aturan struktur JSON dipecah kondisional per `QuestionType`:
+    - `MultipleChoice`: `options` 2–6 item (`id`, `label`) + `answer_key.correct_option`.
+    - `WordOrder`: `words` 2–12 item (`id`, `text`) + `answer_key.correct_order` minimal 2 ID.
+    - `Matching`: `left_items` dan `right_items` masing-masing 2–8 item (`id`, `text`) + `answer_key.pairs` minimal 2 pasangan.
+    - `FillBlank`: `template` string, `choices` 2–6 item (`id`, `label`) + `answer_key.correct_choice`.
+  - `after()`: Menjalankan validasi semantik lintas-field setelah aturan dasar selesai melalui empat validator khusus:
+    - `validateMultipleChoice()`: Memastikan semua `options.*.id` unik dan `answer_key.correct_option` merujuk ke salah satu ID opsi yang tersedia.
+    - `validateWordOrder()`: Memastikan ID balok kata unik, tidak ada ID duplikat pada `correct_order`, dan setiap ID di `correct_order` benar-benar ada di daftar `words`.
+    - `validateMatching()`: Memastikan jumlah `left_items` sama dengan `right_items`, ID kiri dan kanan masing-masing unik, jumlah `pairs` sama dengan jumlah item kiri, setiap item kiri memiliki pasangan valid ke item kanan, dan setiap item kanan hanya dipasangkan tepat satu kali (bijeksi 1-ke-1).
+    - `validateFillBlank()`: Memastikan `question_data.template` mengandung penanda `___`, ID pilihan unik, dan `answer_key.correct_choice` merujuk ke ID pilihan yang tersedia.
+  - `resolveQuizUnitId()`: Mendeteksi konteks soal kuis dengan memeriksa parameter rute `quiz` (`UnitQuiz`) pada aksi tambah atau parameter rute `question` (`QuizQuestion`) pada aksi ubah, lalu mengembalikan `unit_id`-nya (atau `null` untuk soal latihan pelajaran biasa).
+- **Breakdown Query & Transaksi:**
+  - Pada `rules()`, saat `resolveQuizUnitId()` tidak bernilai `null`, `Rule::exists('lessons', 'id')->where(fn ($q) => $q->where('unit_id', $unitId))` mengeksekusi query `SELECT EXISTS` ke tabel `lessons` dengan filter ganda (`id` dan `unit_id`) untuk menjamin `primary_lesson_id` tidak berasal dari unit lain.
+  - Pada `resolveQuizUnitId()`, akses `$question->quiz?->unit_id` saat pembaruan soal kuis akan memuat relasi `quiz` milik `QuizQuestion` bila belum ter-load. Tidak ada transaksi tulis pada `FormRequest` ini.
 
 ### Checkpoint Verifikasi
 
@@ -754,12 +784,29 @@ export default function Dashboard({ pipeline_counts, priority_actions, learner_s
 
 ### Bedah Kode Penting
 
-1. **Agregasi dua entitas di `DashboardController`**:
-   - Baik `Lesson` maupun `UnitQuiz` memiliki `ContentStatus`. Controller menjumlahkan jumlah keduanya per status sehingga Admin melihat total beban antrean konten secara menyeluruh.
-   - `priority_actions` memfilter konten berstatus `Approved` (siap diterbitkan Admin) dan `ChangesRequested` (butuh perbaikan Admin), membatasi hasil maksimal 8 item terbaru, lalu membentuk tautan langsung menuju editor pelajaran (`/admin/lessons/{id}`) atau pengelola kuis (`/admin/quizzes?unit_id={unit_id}`).
-2. **Komponen visual terpadu di `Dashboard.jsx`**:
-   - Setiap kartu status pada pipeline 4 kolom menggunakan token `@theme` (`bg-surface`, `bg-accent-tint`, `bg-brand-tint`, `bg-success-tint`) dan selalu memadukan warna dengan ikon serta teks status agar tidak mengandalkan warna semata.
-   - Ketika `pipeline_counts.approved > 0`, spanduk aksen hijau muncul di bagian atas untuk mengingatkan Admin agar segera menerbitkan konten yang sudah disetujui Validator.
+#### 1. `app/Http/Controllers/Admin/DashboardController.php`
+- **Fungsi & Tujuan:** Controller *thin* untuk halaman beranda Panel Admin (`/admin`) yang mengumpulkan ringkasan status pipeline kurikulum (`Lesson` dan `UnitQuiz`), daftar tindakan prioritas bagi Admin, serta statistik aktivitas pengguna.
+- **Penjelasan Kode:**
+  - `index()`: Mengambil seluruh pelajaran dan kuis beserta relasi unit ringkasnya, lalu membentuk tiga kelompok props Inertia untuk komponen `Admin/Dashboard`:
+    - `pipeline_counts`: Menjumlahkan jumlah `Lesson` dan `UnitQuiz` pada lima status `ContentStatus` (`draft`, `pending_review`, `changes_requested`, `approved`, `published`) menggunakan koleksi hasil query.
+    - `priority_actions`: Menggabungkan pelajaran dan kuis yang berstatus `ContentStatus::Approved` (siap diterbitkan Admin) atau `ContentStatus::ChangesRequested` (membutuhkan revisi dari catatan Validator), memetakan tiap item menjadi payload standar (`id`, `type`, `title`, `unit_title`, `status`, `href`), lalu membatasi maksimal 8 item pertama (`take(8)->values()`). Tautan `href` otomatis mengarah ke `/admin/lessons/{id}` untuk pelajaran atau `/admin/quizzes?unit_id={unit_id}` untuk kuis.
+    - `learner_summary`: Menyajikan ringkasan tiga metrik utama: `total_learners`, `completed_lessons`, dan `active_validators`.
+- **Breakdown Query & Transaksi:**
+  - `Lesson::with('unit:id,title,order_number')->get()` dan `UnitQuiz::with('unit:id,title,order_number')->get()`: Menggunakan eager loading dengan proyeksi kolom eksplisit (`id,title,order_number`) pada relasi `unit` untuk menghindari N+1 query saat membentuk `unit_title` di `priority_actions`, sementara agregasi `pipeline_counts` dan penyaringan `priority_actions` dilakukan di memori koleksi agar tidak memecah menjadi banyak query `COUNT`.
+  - `Profile::where('role', UserRole::Learner)->count()`: Menghitung total profil pelajar menggunakan `SELECT COUNT(*)`.
+  - `LearnerLessonProgress::where('status', 'completed')->count()`: Menghitung total penyelesaian pelajaran lintas pelajar di tabel `learner_lesson_progress`.
+  - `Profile::where('role', UserRole::Validator)->where('is_active', true)->count()`: Menghitung jumlah akun Validator yang sedang aktif.
+  - Tidak ada transaksi tulis karena endpoint ini murni bersifat baca (*read-only*).
+
+#### 2. `resources/js/Pages/Admin/Dashboard.jsx`
+- **Fungsi & Tujuan:** Antarmuka halaman Dasbor Admin yang menyajikan status pipeline kurikulum secara visual, spanduk pengingat penerbitan, pintasan aksi cepat, ringkasan metrik aktivitas, serta daftar tindakan prioritas.
+- **Penjelasan Kode:**
+  - Menerima props `{ pipeline_counts, priority_actions, learner_summary }` dari `DashboardController@index` dan dibungkus `AppLayout` dengan judul `<Head title="Dasbor Admin" />`.
+  - **Header & Mode Pratinjau:** Menampilkan judul halaman dan tombol `TactileButton` bervarian `accent` menuju `/preview` agar Admin dapat langsung menguji pengalaman belajar tanpa mencemari data progres.
+  - **Pipeline 4 Kolom:** Memetakan array `pipelineItems` (`draft`, `pending_review`, `changes_requested`, `published`) ke grid responsif `grid-cols-2 lg:grid-cols-4`. Setiap kartu memadukan warna token `@theme` (`bg-surface`, `bg-accent-tint`, `bg-brand-tint`, `bg-success-tint`), ikon Lucide (`Pencil`, `Clock`, `AlertTriangle`, `Globe`), label teks, dan angka besar sehingga informasi status tidak bergantung pada warna saja.
+  - **Spanduk Konten Siap Terbit:** Dirender secara kondisional saat `pipeline_counts.approved > 0`, menyorot jumlah paket berstatus `Approved` beserta tautan langsung ke `/admin/units`.
+  - **Aksi Cepat & Ringkasan Aktivitas:** Grid 2 kolom yang memasangkan tautan cepat (`/admin/units` dan `/admin/validators` dengan `min-h-12` untuk target sentuh nyaman) dengan elemen semantik `<dl>` berisi 3 kartu angka dari `learner_summary`.
+  - **Tindakan Prioritas:** Menampilkan `<EmptyState />` bila `priority_actions.length === 0`, atau daftar kartu berisi judul unit, tipe konten (`Pelajaran` / `Kuis Bagian`), `StatusBadge`, dan tombol `Buka` (`min-h-11`) yang langsung menavigasi ke `action.href`.
 
 ### Checkpoint Verifikasi
 
@@ -1452,14 +1499,33 @@ export default function Units({ units }) {
 
 ### Bedah Kode Penting
 
-1. **Pembuatan Unit sekaligus Kuis Bagian (`UnitController@store`)**:
-   - Setiap Unit baru langsung dibuatkan satu baris `UnitQuiz` berstatus `Draft` dan `passing_score` `75.00` di dalam `DB::transaction()`. Nomor urut dihitung dari `Unit::max('order_number') + 1`.
-   - Unit baru berstatus `Published` agar struktur wadahnya tersedia, sementara pelajaran dan kuis di dalamnya tetap melalui alur `Draft` hingga `Published` masing-masing.
-2. **Penghapusan aman dan re-indexing otomatis (`UnitController@destroy`, `UnitController@destroyLesson`)**:
-   - Penghapusan unit diblokir jika hanya tersisa 1 bagian, atau jika ada pelajaran maupun kuis di bagian tersebut yang berstatus `PendingReview`.
-   - Kosakata dengan `first_lesson_id` terkait dihapus bersih dalam transaksi yang sama sebelum menghapus pelajaran atau unit, lalu `order_number` unit atau pelajaran yang tersisa dirapikan berurutan mulai dari `1`.
-3. **Aksesibilitas akordeon di `Units.jsx`**:
-   - Tombol header akordeon memiliki atribut `aria-expanded={isExpanded}` dan bagian pertama terbuka otomatis secara default sehingga Admin dapat langsung melihat isi unit tanpa klik tambahan.
+#### 1. `app/Http/Controllers/Admin/UnitController.php`
+- **Fungsi & Tujuan:** Mengelola struktur hierarki kurikulum di `/admin/units` — menampilkan daftar Bagian (`Unit`), pelajaran di dalamnya (`Lesson`), serta ringkasan Kuis Bagian (`UnitQuiz`), termasuk operasi tambah/ubah/hapus Unit dan tambah/hapus Pelajaran secara aman.
+- **Penjelasan Kode:**
+  - `index()`: Memuat semua `Unit` berurutan menurut `order_number` beserta pelajaran terurut dan ringkasan kuis (termasuk jumlah soalnya), lalu memetakan payload eksplisit untuk komponen `Admin/Units`.
+  - `store(Request $request)`: Memvalidasi `title` (wajib, maks 200 karakter) dan `description` (opsional), lalu membuat `Unit` baru berstatus `ContentStatus::Published` sekaligus satu kerangka `UnitQuiz` pendamping berstatus `ContentStatus::Draft` dengan `passing_score` `75.00` dan `content_version` `1`.
+  - `update(Request $request, Unit $unit)`: Memvalidasi dan menormalisasi (`trim`) judul serta deskripsi bagian; string deskripsi kosong diubah menjadi `null`.
+  - `storeLesson(Request $request, Unit $unit)`: Memvalidasi metadata pelajaran baru (`title`, `description`, `objective`, `order_number` opsional). Jika `order_number` tidak dikirim, dihitung otomatis dari `max('order_number') + 1`. Menolak jika nomor urut bentrok pada unit yang sama, membuat `Lesson` berstatus `ContentStatus::Draft` versi `1`, lalu langsung mengarahkan Admin ke rute `admin.lessons.edit` agar bisa langsung mengisi materi.
+  - `destroy(Unit $unit)`: Melindungi integritas kurikulum dengan dua guard: menolak hapus jika total unit `<= 1`, serta menolak jika ada pelajaran atau kuis pada unit tersebut yang berstatus `ContentStatus::PendingReview`. Jika aman, menghapus kosakata yang terkait `first_lesson_id`, menghapus unit, dan merapikan ulang `order_number` unit tersisa mulai dari `1`.
+  - `destroyLesson(Lesson $lesson)`: Menolak penghapusan apabila pelajaran berstatus `ContentStatus::PendingReview`. Jika aman, menghapus kosakata dengan `first_lesson_id` milik pelajaran tersebut, menghapus pelajaran, lalu merapikan ulang `order_number` pelajaran tersisa pada unit yang sama.
+- **Breakdown Query & Transaksi:**
+  - `index()`: Menjalankan `Unit::with(['lessons' => fn ($q) => $q->orderBy('order_number'), 'quiz' => fn ($q) => $q->select(['id', 'unit_id', 'title', 'status', 'content_version'])->withCount('questions')])->orderBy('order_number')->get()`. Penggunaan `withCount('questions')` pada relasi `quiz` menghasilkan subquery `COUNT(*)` tanpa memuat seluruh baris soal kuis, dan proyeksi `select(...)` menjaga payload tetap ringan.
+  - `store()`: Membungkus `Unit::max('order_number') + 1`, `Unit::create(...)`, dan `UnitQuiz::create(...)` dalam satu `DB::transaction()` agar setiap Unit baru dijamin memiliki pasangan `UnitQuiz` secara atomik.
+  - `storeLesson()`: Mengeksekusi `$unit->lessons()->max('order_number')` untuk penomoran otomatis dan `$unit->lessons()->where('order_number', $orderNumber)->exists()` untuk mencegah duplikasi urutan sebelum `$unit->lessons()->create(...)`.
+  - `destroy()`: Mengecek `Unit::count() <= 1` serta `$unit->lessons()->where('status', ContentStatus::PendingReview)->exists()`. Di dalam `DB::transaction()`, menjalankan `Vocabulary::whereIn('first_lesson_id', $unit->lessons()->pluck('id'))->delete()`, `$unit->delete()`, lalu iterasi `Unit::orderBy('order_number')->get()` untuk memperbarui `order_number` yang bergeser (`re-indexing`).
+  - `destroyLesson()`: Di dalam `DB::transaction()`, menghapus `Vocabulary::where('first_lesson_id', $lesson->id)->delete()`, menjalankan `$lesson->delete()`, lalu melakukan *re-indexing* pada `$unit->lessons()->orderBy('order_number')->get()` agar urutan pelajaran tetap rapat tanpa celah.
+
+#### 2. `resources/js/Pages/Admin/Units.jsx`
+- **Fungsi & Tujuan:** Antarmuka akordeon Manajemen Kurikulum (`/admin/units`) yang memungkinkan Admin melihat struktur Bagian, Pelajaran, dan Kuis dalam satu layar tanpa perpindahan halaman yang berlebihan.
+- **Penjelasan Kode:**
+  - **State & Form Inertia:** Menggunakan `usePage().props` untuk membaca `errors.unit` / `errors.lesson` dari server; `showNewUnitForm` (toggle form tambah bagian), `activeUnitId` (unit yang sedang membuka form tambah pelajaran draf), `editingUnitId` (unit yang sedang disunting metadata-nya), dan `expandedIds` (daftar ID akordeon yang terbuka, diinisialisasi otomatis membuka `units[0].id`). Tiga instance `useForm` terpisah (`newUnitForm`, `editUnitForm`, `newLessonForm`) memastikan state dan error validasi tiap formulir tidak saling menimpa.
+  - **Handler Aksi:**
+    - `toggleExpand(unitId)`: Menambah/menghapus ID unit dari `expandedIds`.
+    - `handleCreateUnit`: Mengirim `POST /admin/units` dengan `preserveScroll: true` lalu mereset dan menutup formulir.
+    - `startEditUnit` & `handleUpdateUnit`: Mengisi `editUnitForm` dengan data unit terpilih (sekaligus menutup form tambah pelajaran agar tidak bertumpuk) dan mengirim `PUT /admin/units/${unitId}`.
+    - `handleCreateLesson`: Mengirim `POST /admin/units/${unitId}/lessons`.
+    - `handleDeleteUnit` & `handleDeleteLesson`: Menampilkan konfirmasi `window.confirm` sebelum memanggil `router.delete(...)` dengan `preserveScroll: true`.
+  - **Tampilan Akordeon & Aksesibilitas:** Header setiap bagian adalah `<button type="button" aria-expanded={isExpanded}>` dengan gaya `tactile-brand` yang menampilkan ringkasan progres (`publishedCount / total`, jumlah soal kuis `/15-20 soal`) serta ikon `ChevronUp`/`ChevronDown`. Di dalam panel yang terbuka tersedia toolbar unit (`Edit Bagian`, `Tambah Pelajaran Draf`, `Hapus Bagian` yang otomatis `disabled` saat `units.length <= 1 || hasPendingReview`), daftar baris pelajaran dengan `StatusBadge`, tombol kontekstual sesuai status (`Kelola`, `Ajukan Validasi` untuk `draft`/`changes_requested`, `Terbitkan` untuk `approved`, dan `Hapus` yang `disabled` saat `pending_review`), serta baris ringkasan `UnitQuiz` yang mengarah ke `/admin/quizzes?unit_id=${unit.id}`. Seluruh tombol aksi mematuhi target sentuh minimal `44px` (`min-h-11`).
 
 ### Checkpoint Verifikasi
 
@@ -2518,14 +2584,38 @@ export default function LessonBuilder({ lesson, activities, is_locked, reviews }
 
 ### Bedah Kode Penting
 
-1. **Sinkronisasi kosakata lewat `firstOrCreate` dan `sync()` (`LessonBuilderController@updateMaterial`)**:
-   - Setiap kosakata yang ditambahkan pada materi pelajaran dicari atau dibuat berdasarkan kombinasi `first_lesson_id`, `pasan_word`, dan `indonesian_meaning`.
-   - Karena relasi `material_vocabularies` memakai primary key UUID pada tabel pivot, `LessonBuilderController` mempertahankan `id` pivot yang sudah ada (`$existingPivotIds`) atau membangkitkan UUID baru (`Str::uuid()->toString()`) sebelum memanggil `$material->vocabularies()->sync($syncVocabs)`.
-2. **Kunci jawaban hanya muncul di panel Admin (`LessonBuilderController@edit`)**:
-   - Controller ini adalah rute terproteksi peran `admin`, sehingga `answerKey` aman dimuat untuk diedit oleh Admin. Sebaliknya, pada sisi Pelajar (yang dibahas di modul berikutnya), relasi `answerKey` dilarang keras dimuat.
-3. **Pemisahan editor Materi dan Latihan di `LessonBuilder.jsx`**:
-   - Aktivitas bertipe `material` langsung merender subkomponen `MaterialEditor` dengan formulir kosakata dan contoh kalimat dinamis.
-   - Aktivitas bertipe `exercise` menampilkan daftar soal lengkap dengan `QuestionSummary`, serta menggunakan komponen `QuestionEditor` (dari Modul 04) baik untuk mode tambah maupun ubah soal.
+#### 1. `app/Http/Controllers/Admin/LessonBuilderController.php`
+- **Fungsi & Tujuan:** Controller utama ruang kerja `LessonBuilder` (`/admin/lessons/{lesson}`) yang menangani seluruh siklus penyuntingan pelajaran — metadata, CRUD & pengurutan aktivitas, pengelolaan konten materi (kosakata + contoh kalimat), CRUD soal latihan beserta kunci jawabannya, serta transisi status validasi dan penerbitan.
+- **Penjelasan Kode:**
+  - `__construct(private ContentValidationService $validationService)`: Menyuntikkan `ContentValidationService` agar seluruh aksi mutasi konsisten menegakkan aturan penguncian `PendingReview` dan kenaikan `content_version` saat menyunting konten `Published`.
+  - `edit(Lesson $lesson)`: Memuat detail pelajaran lengkap dengan relasi unit, aktivitas terurut, materi (kosakata & contoh), soal + `answerKey` (aman di sini karena rute terproteksi `role:admin`, berbeda dengan controller Learner yang melarang eager-load `answerKey`), serta 5 riwayat tinjauan terakhir (`contentReviews`). Mengembalikan props `lesson`, `activities`, `is_locked` (`$lesson->status === ContentStatus::PendingReview`), dan `reviews` ke halaman `Admin/LessonBuilder`.
+  - `update(Request $request, Lesson $lesson)`: Memanggil `prepareForEdit($lesson)`, memvalidasi `title`, `description`, `objective`, lalu memperbarui identitas pelajaran.
+  - `storeActivity(Request $request, Lesson $lesson)`: Memanggil `prepareForEdit($lesson)`, memvalidasi `activity_type` (`ActivityType` enum), `title`, `instruction`, `is_required`, menambahkan aktivitas di urutan terakhir, dan otomatis membuat baris kosong `material` (`estimated_duration: 60`) bila tipenya `ActivityType::Material`.
+  - `destroyActivity(LessonActivity $activity)`: Memanggil `prepareForEdit($lesson)`, menghapus aktivitas, lalu menomori ulang `order_number` aktivitas tersisa mulai dari `1`.
+  - `reorderActivities(Request $request, Lesson $lesson)`: Memanggil `prepareForEdit($lesson)`, memvalidasi array UUID `ordered_ids`, lalu memperbarui `order_number` setiap aktivitas sesuai posisi indeksnya.
+  - `updateMaterial(Request $request, LessonActivity $activity)`: Menjaga guard bahwa `$activity->activity_type === ActivityType::Material` (melempar `ValidationException` bila salah tipe), memanggil `prepareForEdit($lesson)`, memvalidasi metadata aktivitas, isi materi, array `vocabularies`, dan array `examples`, lalu menyimpan semuanya secara atomik.
+  - `storeQuestion(SaveQuestionRequest $request, LessonActivity $activity)`: Menjaga guard `$activity->activity_type === ActivityType::Exercise`, memanggil `prepareForEdit($lesson)`, memanfaatkan validasi terstruktur dari `SaveQuestionRequest`, lalu membuat `LessonQuestion` dan baris `answerKey` terkait.
+  - `updateQuestion(SaveQuestionRequest $request, LessonQuestion $question)`: Memanggil `prepareForEdit($lesson)`, memperbarui kolom soal, dan melakukan *upsert* kunci jawaban via `answerKey()->updateOrCreate(...)`.
+  - `destroyQuestion(LessonQuestion $question)`: Memanggil `prepareForEdit($lesson)`, menghapus soal, dan menomori ulang `order_number` soal tersisa pada aktivitas tersebut.
+  - `submitReview()`, `cancelReview()`, `publish()`: Mendelegasikan langsung transisi status ke `ContentValidationService` (`submitForReview`, `cancelReview`, `publish`) sesuai prinsip *thin controller*.
+- **Breakdown Query & Transaksi:**
+  - `edit()`: Menjalankan satu panggilan `$lesson->load([...])` dengan eager-loading bertingkat (`unit:id,title,order_number`, `activities` diurutkan `order_number`, `activities.material.vocabularies`, `activities.material.examples`, `activities.questions.answerKey`, serta `contentReviews` dengan `with('reviewer:id,full_name')->orderByDesc('submitted_at')->limit(5)`) sehingga seluruh halaman editor dimuat tanpa N+1 query.
+  - `storeActivity()`: Dalam `DB::transaction()`, menghitung `(int) $lesson->activities()->max('order_number') + 1`, mengeksekusi `INSERT` pada `lesson_activities`, dan (jika bertipe `Material`) `INSERT` awal pada `lesson_materials`.
+  - `destroyActivity()` & `destroyQuestion()`: Keduanya menggunakan `DB::transaction()` untuk menghapus target lalu membaca item tersisa (`orderBy('order_number')->get()`) dan melakukan *re-indexing* `order_number` mulai dari `1`.
+  - `reorderActivities()`: Dalam `DB::transaction()`, memperbarui `order_number` per aktivitas dengan klausa `$lesson->activities()->where('id', $activityId)->update(['order_number' => $index + 1])` sehingga hanya aktivitas milik pelajaran tersebut yang bisa diubah urutannya.
+  - `updateMaterial()`: Dalam `DB::transaction()`, memperbarui `title`/`instruction` aktivitas bila ada, melakukan `$activity->material()->updateOrCreate(['activity_id' => $activity->id], [...])`, lalu menyinkronkan kosakata: mengambil `$existingPivotIds` dari tabel pivot `material_vocabularies`, memanggil `Vocabulary::firstOrCreate(...)` (kunci unik: `first_lesson_id`, `pasan_word`, `indonesian_meaning` dengan status awal `Draft`), menyusun array `$syncVocabs` yang mempertahankan `id` pivot lama atau membuat UUID baru (`Str::uuid()->toString()`) beserta `order_number`, lalu memanggil `$material->vocabularies()->sync($syncVocabs)`. Untuk contoh kalimat, seluruh baris lama dihapus (`$material->examples()->delete()`) lalu dibuat ulang sesuai urutan terbaru.
+  - `storeQuestion()` & `updateQuestion()`: Membungkus operasi pada tabel `lesson_questions` dan `lesson_question_answer_keys` dalam `DB::transaction()` agar setiap soal selalu memiliki pasangan kunci jawaban yang sinkron (memakai `updateOrCreate(['question_id' => $question->id], ...)` saat update).
+
+#### 2. `resources/js/Pages/Admin/LessonBuilder.jsx`
+- **Fungsi & Tujuan:** Antarmuka editor pelajaran terpadu untuk Admin yang menyatukan penyuntingan identitas pelajaran, pengaturan urutan aktivitas, editor materi/kosakata/contoh kalimat, serta daftar dan editor soal latihan dalam satu halaman.
+- **Penjelasan Kode:**
+  - **Subkomponen `MaterialEditor({ activity, disabled })`:** Mengelola form materi via `useForm` (judul aktivitas, instruksi, isi materi, catatan, estimasi durasi, daftar dinamis `vocabularies`, dan daftar dinamis `examples`). Mengirim `PUT /admin/activities/${activity.id}/material`, menampilkan banner error validasi dengan `role="alert"`, serta menyediakan tombol tambah/hapus baris kosakata dan contoh kalimat secara dinamis. Seluruh input menghormati prop `disabled` saat pelajaran terkunci.
+  - **Subkomponen `AddActivityForm({ lessonId, disabled, form })`:** Form di bagian bawah halaman untuk menambah aktivitas baru (`material` atau `exercise`) via `POST /admin/lessons/${lessonId}/activities` dengan `preserveScroll: true` dan reset otomatis `title` serta `instruction` saat sukses.
+  - **Komponen Utama `LessonBuilder({ lesson, activities, is_locked, reviews })`:**
+    - Mengelola `metaForm` (identitas pelajaran -> `PUT /admin/lessons/${lesson.id}`), `newActivityForm`, serta state lokal `addingQuestionFor` dan `editingQuestion` untuk membuka komponen `QuestionEditor` secara *inline*.
+    - `moveActivity(index, direction)`: Menukar posisi elemen pada salinan array `activities` lalu mengirim `PATCH /admin/lessons/${lesson.id}/activities/reorder` dengan `ordered_ids`.
+    - **Header & Spanduk Status:** Menampilkan breadcrumb unit/pelajaran beserta nomor versi (`v{lesson.content_version}`), `StatusBadge`, dan tombol aksi siklus validasi kontekstual (`Ajukan Validasi`, `Batalkan Pengajuan`, atau `Terbitkan Pelajaran`). Menampilkan spanduk kunci kuning (`is_locked`), spanduk peringatan auto-versioning jika `lesson.status === 'published'`, serta spanduk catatan revisi Validator terakhir (`reviews[0].review_note`).
+    - **Daftar Aktivitas:** Merender `<EmptyState />` bila belum ada aktivitas, atau kartu per aktivitas lengkap dengan kontrol `Naik`, `Turun`, `Hapus Aktivitas`. Aktivitas `material` merender `<MaterialEditor />`, sedangkan aktivitas `exercise` menampilkan ringkasan tiap soal lewat `<QuestionSummary />` dan menyematkan `<QuestionEditor />` (dari Modul 04) untuk mode tambah (`POST /admin/activities/${activity.id}/questions`) maupun ubah (`PUT /admin/lesson-questions/${q.id}`).
 
 ### Checkpoint Verifikasi
 
@@ -3255,12 +3345,34 @@ export default function Quizzes({
 
 ### Bedah Kode Penting
 
-1. **Batas soal 15 sampai 20 ditegakkan di dua titik (`QuizController` dan `ContentValidationService`)**:
-   - `QuizController@storeQuestion` langsung menolak penambahan apabila jumlah soal sudah mencapai 20.
-   - `ContentValidationService::submitForReview` menolak pengajuan apabila jumlah soal kurang dari 15 atau lebih dari 20, atau ada soal dengan `primary_lesson_id` di luar unit kuis tersebut.
-2. **Pemetaan `primary_lesson_id` melalui `unitLessons` (`Quizzes.jsx`)**:
-   - Controller mengirimkan `unit_lessons` khusus dari unit terpilih sehingga `QuestionEditor` menampilkan dropdown pelajaran sumber utama yang valid untuk soal kuis.
-   - `ProgressBar` menghitung `Math.min(15, questionCount)` dari 15 sebagai indikator visual kelengkapan minimum, dan tombol `Tambah Soal Kuis` disembunyikan otomatis saat kuis sedang terkunci atau sudah mencapai 20 soal.
+#### 1. `app/Http/Controllers/Admin/QuizController.php`
+- **Fungsi & Tujuan:** Mengelola Kuis Bagian (`/admin/quizzes`) — menampilkan bank soal Kuis Bagian per Unit, menyediakan bank soal pelajaran untuk fitur salin (*import*), menegakkan batas maksimal 20 soal serta pemetaan `primary_lesson_id`, dan mendelegasikan pengajuan validasi, pembatalan, serta penerbitan ke `ContentValidationService`.
+- **Penjelasan Kode:**
+  - `__construct(private ContentValidationService $validationService)`: Menyuntikkan `ContentValidationService` untuk seluruh pemeriksaan kunci status dan transisi validasi.
+  - `index(Request $request)`: Memuat daftar unit untuk dropdown selector, memilih `selectedUnitId` dari query string `unit_id` (atau unit pertama sebagai default), lalu menyusun 3 data utama: `selected_quiz` (lengkap dengan soal, `answerKey`, `primary_lesson_title`, dan flag `is_locked`), `unit_lessons` (daftar pelajaran pada unit tersebut untuk dropdown `primary_lesson_id`), dan `lesson_question_bank` (kumpulan soal latihan dari seluruh pelajaran di unit terpilih untuk fitur impor cepat).
+  - `storeQuestion(SaveQuestionRequest $request, UnitQuiz $quiz)`: Memanggil `prepareForEdit($quiz)`, menolak langsung jika `$quiz->questions()->count() >= 20`, lalu menyimpan `QuizQuestion` beserta `answerKey` menggunakan payload tervalidasi dari `SaveQuestionRequest` (termasuk `primary_lesson_id`).
+  - `importQuestions(Request $request, UnitQuiz $quiz)`: Memanggil `ensureEditable($quiz)` terlebih dahulu, memvalidasi array UUID `lesson_question_ids`, memverifikasi bahwa setiap ID benar-benar berasal dari pelajaran pada `unit_id` yang sama, mengecek agar `$currentCount + $incomingCount <= 20`, lalu menyalin soal beserta kunci jawabannya ke `quiz_questions` dan `quiz_question_answer_keys` dengan `primary_lesson_id` otomatis diisi dari `$source->activity->lesson_id`.
+  - `updateQuestion(SaveQuestionRequest $request, QuizQuestion $question)`: Memanggil `prepareForEdit($quiz)`, memperbarui kolom soal kuis (termasuk `primary_lesson_id`), dan melakukan *upsert* pada `answerKey`.
+  - `destroyQuestion(QuizQuestion $question)`: Memanggil `prepareForEdit($quiz)`, menghapus soal kuis, dan menomori ulang `order_number` soal yang tersisa mulai dari `1`.
+  - `submitReview()`, `cancelReview()`, `publish()`: Mendelegasikan langsung ke `ContentValidationService` (`submitForReview` memvalidasi rentang 15–20 soal dan kecocokan `primary_lesson_id`).
+- **Breakdown Query & Transaksi:**
+  - `index()`: Menjalankan 3 query terstruktur tanpa N+1:
+    1. `Unit::orderBy('order_number')->get(['id', 'title', 'order_number'])` dengan proyeksi kolom eksplisit.
+    2. `UnitQuiz::with(['questions' => fn ($q) => $q->orderBy('order_number'), 'questions.answerKey', 'questions.primaryLesson:id,title,order_number'])->where('unit_id', $selectedUnitId)->first()`.
+    3. `Lesson::where('unit_id', $selectedUnitId)->with(['activities' => fn ($q) => $q->where('activity_type', ActivityType::Exercise)->orderBy('order_number'), 'activities.questions.answerKey'])->orderBy('order_number')->get()`, lalu mem-flatten soal per pelajaran memakai `flatMap` untuk `lesson_question_bank`.
+  - `storeQuestion()`: Mengeksekusi `$quiz->questions()->count()` sebelum transaksi. Di dalam `DB::transaction()`, menghitung `(int) $quiz->questions()->max('order_number') + 1`, lalu membuat baris di `quiz_questions` dan `quiz_question_answer_keys` secara atomik.
+  - `importQuestions()`: Memuat sumber soal secara selektif dengan `LessonQuestion::with(['activity.lesson:id,unit_id', 'answerKey'])->whereIn('id', $requestedIds)->whereHas('activity.lesson', fn ($q) => $q->where('unit_id', $quiz->unit_id))->get()->keyBy('id')` sehingga soal lintas unit otomatis terfilter dan langsung ditolak pada loop pengecekan. Di dalam `DB::transaction()`, memanggil `bumpVersionIfPublished($quiz)` (agar versi hanya naik jika semua validasi kuota dan kepemilikan unit sudah lolos), menghitung `$nextOrder`, lalu menyalin semua soal dan `answerKey` secara berurutan.
+  - `updateQuestion()`: Membungkus `$question->update(...)` dan `$question->answerKey()->updateOrCreate(['question_id' => $question->id], ['answer_key' => $validated['answer_key']])` dalam `DB::transaction()`.
+  - `destroyQuestion()`: Di dalam `DB::transaction()`, menghapus soal lalu melakukan query `$quiz->questions()->orderBy('order_number')->get()` untuk memperbarui `order_number` agar berurutan kembali dari `1`.
+
+#### 2. `resources/js/Pages/Admin/Quizzes.jsx`
+- **Fungsi & Tujuan:** Antarmuka pengelola Kuis Bagian (`/admin/quizzes`) yang memungkinkan Admin memilih Unit, memantau progres minimal 15 soal, mengimpor soal dari pelajaran atau membuat soal manual dengan pemetaan `primary_lesson_id`, serta mengendalikan status tinjauan kuis.
+- **Penjelasan Kode:**
+  - **State & Nilai Turunan:** Mengelola `showAdd` (editor soal manual), `showImport` (panel impor dari bank soal pelajaran), `selectedImportIds`, `importing`, dan `editingId`. Menghitung secara reaktif `questionCount`, `isCountValid` (`15 <= count <= 20`), `remainingSlots` (`Math.max(0, 20 - questionCount)`), `totalLessonQuestions`, serta `existingQuestionTexts` (`Set` dari teks soal kuis yang sudah ada untuk memberi lencana penanda `"Sudah ada di kuis"` pada panel impor).
+  - **Pemilih Bagian & Kartu Ringkasan Kuis:** Dropdown `#unit_selector` memicu `router.get('/admin/quizzes', { unit_id })` sambil mereset state modal/pilihan lokal. Kartu ringkasan menampilkan judul kuis, `StatusBadge`, counter jumlah soal (`text-success` jika valid, `text-brand` jika belum), tombol aksi status kontekstual (`Ajukan Validasi`, `Batalkan Pengajuan`, `Terbitkan Kuis`), dan `<ProgressBar value={Math.min(15, questionCount)} max={15} />`.
+  - **Spanduk Pengaman:** Menampilkan spanduk kunci kuning ketika `selected_quiz.is_locked` dan spanduk peringatan merah saat `!isCountValid`.
+  - **Panel Impor & Tambah Soal Manual:** Hanya muncul ketika `!selected_quiz.is_locked && questionCount < 20`. Mode impor menampilkan soal per pelajaran dalam daftar *scrollable* lengkap dengan checkbox, `StatusBadge` pelajaran, penanda duplikat teks, peringatan jika pilihan melebihi `remainingSlots`, dan submit ke `POST /admin/quizzes/${selected_quiz.id}/questions/import`. Mode tambah manual merender `<QuestionEditor unitLessons={unit_lessons} ... />` yang mewajibkan pilihan `primary_lesson_id` dari pelajaran unit terkait.
+  - **Daftar Soal Kuis:** Merender `<EmptyState />` bila kosong, atau kartu tiap soal lengkap dengan nomor urut, label tipe soal, nama pelajaran sumber (`primary_lesson_title`), poin, `<QuestionSummary />`, tombol `Ubah` (membuka `<QuestionEditor />` sebaris ke `PUT /admin/quiz-questions/${q.id}`), dan tombol `Hapus` (`DELETE /admin/quiz-questions/${q.id}`). Tombol edit/hapus dinonaktifkan saat `selected_quiz.is_locked`.
 
 ### Checkpoint Verifikasi
 
@@ -3679,15 +3791,35 @@ export default function Dictionary({ vocabularies, filters }) {
 
 ### Bedah Kode Penting
 
-1. **Pengurutan dan proyeksi kolom di `Admin\DictionaryController@index`:**
-   - Query dimulai dari `Vocabulary::dictionary()` lalu disaring opsional dengan `like` pada `pasan_word` dan `indonesian_meaning`.
-   - Pengurutan memakai `mb_strtolower($v->pasan_word)` di koleksi agar urutan alfabet konsisten tanpa sensitivitas huruf kapital. Data yang dikirim ke Inertia diproyeksikan eksplisit (`id`, `pasan_word`, `indonesian_meaning`, `source_note`, `validation_status`).
-2. **Komponen `EntryForm` yang dipakai ulang untuk tambah dan sunting:**
-   - `EntryForm` menerima prop opsional `initial`. Jika `initial` kosong, form mengirim `POST /admin/kamus` dan memanggil `form.reset()` saat berhasil; jika `initial` ada, form mengirim `PUT /admin/kamus/${initial.id}`.
-   - ID setiap input menggunakan awalan `${initial?.id ?? 'new'}` agar label dan elemen input tetap unik ketika beberapa baris disunting bersamaan.
-3. **Sinkronisasi aturan kunci status pada UI (`EntryRow`):**
-   - Ketika `entry.validation_status === 'pending_review'`, tombol Ubah dan Hapus dinonaktifkan (`disabled={locked}`), sementara tombol Batalkan Pengajuan muncul menggantikan tombol Ajukan Validasi.
-   - Seluruh tombol aksi mematuhi target sentuh minimal `44px` (`min-h-11`) dan menggunakan token tema dari `resources/css/app.css`.
+#### 1. `app/Http/Requests/Admin/SaveVocabularyRequest.php`
+- **Fungsi & Tujuan:** `FormRequest` khusus untuk memvalidasi input pembuatan dan pembaruan entri kamus mandiri Admin (`/admin/kamus`), memastikan kata Bahasa Pasan dan artinya bersih dari spasi berlebih serta tidak menduplikasi entri kamus mandiri yang sudah ada.
+- **Penjelasan Kode:**
+  - `authorize()`: Mengembalikan `true` karena pembatasan peran Admin ditangani oleh middleware rute `role:admin`.
+  - `prepareForValidation()`: Melakukan `trim()` pada `pasan_word` dan `indonesian_meaning` sebelum aturan validasi dijalankan agar spasi di awal/akhir tidak lolos pengecekan `required` maupun lolos dari pengecekan duplikat.
+  - `rules()`: Mengambil model rute `$this->route('vocabulary')` (bernilai `null` saat `store`, berisi instance `Vocabulary` saat `update`). Menetapkan validasi `pasan_word` (`required`, maks 200), `indonesian_meaning` (`required`, maks 255, plus aturan unik kombinasi), dan `source_note` (`nullable`, maks 1000).
+  - `messages()`: Menyediakan pesan error berbahasa Indonesia yang jelas pada `indonesian_meaning.unique` ketika pasangan kata dan arti yang sama sudah terdaftar di kamus.
+- **Breakdown Query & Transaksi:**
+  - `Rule::unique('vocabularies', 'indonesian_meaning')->whereNull('first_lesson_id')->where('pasan_word', $this->input('pasan_word'))->ignore($current?->id)`: Mengeksekusi query `SELECT COUNT(*)` ke tabel `vocabularies` yang dibatasi hanya pada entri kamus mandiri (`first_lesson_id IS NULL`) dengan `pasan_word` dan `indonesian_meaning` identik, sambil mengecualikan ID entri sendiri saat operasi `update`. Dengan `whereNull('first_lesson_id')`, kosakata milik materi pelajaran tidak menghalangi Admin menambahkan kata yang sama ke kamus mandiri. Tidak ada transaksi tulis pada `FormRequest` ini.
+
+#### 2. `app/Http/Controllers/Admin/DictionaryController.php`
+- **Fungsi & Tujuan:** Controller *thin* untuk pengelolaan kamus mandiri di `/admin/kamus` — menyediakan pencarian entri kamus serta mendelegasikan operasi simpan, hapus, ajukan tinjauan, dan batal tinjauan ke `DictionaryService`.
+- **Penjelasan Kode:**
+  - `__construct(private DictionaryService $dictionary)`: Menyuntikkan `DictionaryService` agar seluruh logika bisnis (penguncian status `pending_review`, reset status ke `draft` saat update, dan transisi review) tetap berada di layer service.
+  - `index(Request $request)`: Membaca dan men-`trim` parameter query `q`, memfilter entri kamus mandiri (`Vocabulary::dictionary()`), mengurutkan secara alfabetis *case-insensitive*, memproyeksikan 5 field eksplisit (`id`, `pasan_word`, `indonesian_meaning`, `source_note`, `validation_status`), lalu merender `Admin/Dictionary` bersama `filters => ['q' => $q]`.
+  - `store(SaveVocabularyRequest $request)`: Memanggil `$this->dictionary->save(null, $request->validated())` untuk menyimpan entri baru berstatus Draf.
+  - `update(SaveVocabularyRequest $request, Vocabulary $vocabulary)`: Memanggil `$this->dictionary->save($vocabulary, $request->validated())` untuk memperbarui entri dan mengembalikannya ke status Draf.
+  - `destroy(Vocabulary $vocabulary)`: Memanggil `$this->dictionary->delete($vocabulary)`.
+  - `submitReview(Vocabulary $vocabulary)` & `cancelReview(Vocabulary $vocabulary)`: Mendelegasikan pengajuan dan pembatalan tinjauan Validator ke `DictionaryService`.
+- **Breakdown Query & Transaksi:**
+  - `index()`: Memulai query dari scope `Vocabulary::dictionary()` (yang memfilter `whereNull('first_lesson_id')` agar kosakata materi pelajaran tidak tercampur). Bila `$q !== ''`, menambahkan klausa terkelompok `where(fn ($sub) => $sub->where('pasan_word', 'like', "%{$q}%")->orWhere('indonesian_meaning', 'like', "%{$q}%"))` agar operator `OR` terisolasi di dalam tanda kurung dan tidak mematahkan filter `first_lesson_id IS NULL`. Hasil `$query->get()` kemudian diurutkan dengan `sortBy(fn (Vocabulary $v) => mb_strtolower($v->pasan_word))` untuk konsistensi urutan huruf tanpa sensitivitas kapital.
+  - Seluruh query tulis (`INSERT`, `UPDATE`, `DELETE`) dan pengamanan transaksi pada `store`, `update`, `destroy`, `submitReview`, dan `cancelReview` didelegasikan sepenuhnya ke `DictionaryService`.
+
+#### 3. `resources/js/Pages/Admin/Dictionary.jsx`
+- **Fungsi & Tujuan:** Halaman React Panel Admin untuk mengelola entri kamus mandiri yang dikelompokkan berdasarkan huruf awal (`A`–`Z`), lengkap dengan pencarian *debounced*, form tambah/sunting sebaris, dan kontrol tombol yang mengikuti status validasi.
+- **Penjelasan Kode:**
+  - **Subkomponen `EntryForm({ initial = null, onDone, onCancel = null })`:** Komponen formulir serbaguna berbasis `useForm` untuk mode tambah (`initial === null` -> `POST /admin/kamus` + `form.reset()`) maupun mode ubah (`initial` terisi -> `PUT /admin/kamus/${initial.id}`) dengan `preserveScroll: true`. Helper `field(...)` memberi atribut `id` unik berawalan `${initial?.id ?? 'new'}` agar asosiasi `<label htmlFor>` tetap valid meskipun beberapa baris dibuka untuk disunting bersamaan, serta merender pesan error validasi per kolom.
+  - **Subkomponen `EntryRow({ entry })`:** Menampilkan `pasan_word`, `StatusBadge`, `indonesian_meaning`, dan `source_note` opsional. Menghitung flag `locked` (`entry.validation_status === 'pending_review'`) dan `canSubmit` (`draft` atau `changes_requested`). Saat `locked`, tombol `Ubah` dan `Hapus` otomatis dinonaktifkan (`disabled={locked}`) dan tombol `Batalkan Pengajuan` (`POST /admin/kamus/${entry.id}/cancel-review`) menggantikan `Ajukan Validasi` (`POST /admin/kamus/${entry.id}/submit-review`). Aksi hapus dilindungi `window.confirm`, dan klik `Ubah` membuka `<EntryForm />` secara *inline* di bawah baris. Semua kontrol memakai `min-h-11` (target sentuh ≥ 44px).
+  - **Komponen Utama `Dictionary({ vocabularies, filters })`:** Mengelola state pencarian `q` dengan `useEffect` ber-`setTimeout` 300ms (*debounce*) yang memanggil `router.get('/admin/kamus', { q }, { preserveState: true, replace: true })` hanya jika `q` berubah dari `filters.q`, serta membersihkan timer pada *cleanup* agar tidak menumpuk request. Mengelompokkan `vocabularies` ke objek `groups` berdasarkan huruf pertama kapital (`entry.pasan_word.charAt(0).toUpperCase()`), menampilkan banner error `errors.status` dengan `role="alert"`, toggle `<EntryForm />` baru, dan `<EmptyState />` saat daftar kosong.
 
 ### Checkpoint Verifikasi
 
@@ -4499,13 +4631,49 @@ test('admin can update unit title and description, rejects empty title, and bloc
 
 ### Bedah Kode Penting
 
-1. **Pembuatan akun Validator tanpa kewajiban email (`ValidatorManagementController@store`)**:
-   - `username` dinormalisasi ke huruf kecil dan di-trim sebelum validasi `regex:/^[a-z0-9._-]+$/` dan `unique:users,username`, sedangkan `email` bersifat `nullable`.
-   - Pembuatan baris `User` dan `Profile` (`role = UserRole::Validator`, `is_active = true`) dibungkus `DB::transaction()` agar tidak pernah menghasilkan akun yatim.
-2. **Proteksi toggle status khusus Validator (`ValidatorManagementController@toggleStatus`)**:
-   - Controller memastikan `$profile->role === UserRole::Validator` dan mengembalikan HTTP `403` jika ada upaya mengubah status profil Admin atau Pelajar melalui endpoint ini.
-3. **Cakupan pengujian `AdminContentManagementTest`**:
-   - Memverifikasi alur end-to-end pembuat pelajaran (tambah aktivitas, reorder, tambah soal, kenaikan `content_version` saat mengedit pelajaran terbit), pembuatan dan toggle Validator, batas 15 sampai 20 soal Kuis Bagian, penyimpanan materi lengkap dengan kosakata dan contoh kalimat, penolakan payload soal cacat, serta penghapusan unit dan pelajaran dengan re-indexing otomatis.
+#### 1. `app/Http/Controllers/Admin/ValidatorManagementController.php`
+- **Fungsi & Tujuan:** Controller Admin untuk mengelola siklus hidup akun Validator (`/admin/validators`) — mendaftar seluruh Validator, membuat akun Validator baru berbasis `username` (tanpa kewajiban `email`), serta mengaktifkan atau menonaktifkan akun Validator.
+- **Penjelasan Kode:**
+  - `index()`: Mengambil seluruh profil berperanan `UserRole::Validator` beserta data `user` terkait, mengurutkan dari yang terbaru, memproyeksikan kolom eksplisit (`id`, `full_name`, `username`, `email`, `is_active`, `created_at`), lalu merender `Admin/Validators`.
+  - `store(Request $request)`: Menormalisasi `username` (`strtolower(trim(...))`) dan `email` (diubah ke `null` jika kosong) melalui `$request->merge(...)` sebelum validasi. Memvalidasi `full_name` (maks 150), `username` (3–50 karakter, regex `/^[a-z0-9._-]+$/`, unik pada `users.username`), `email` (`nullable`, format email valid, unik pada `users.email`), dan `password` (minimal 8 karakter via `Password::min(8)`). Membuat `User` (dengan `Hash::make`) dan `Profile` (`role => UserRole::Validator`, `is_active => true`) dengan UUID yang sama.
+  - `toggleStatus(Profile $profile)`: Melakukan guard otorisasi eksplisit `if ($profile->role !== UserRole::Validator) abort(403, ...)` agar endpoint tidak dapat disalahgunakan untuk menonaktifkan akun Admin atau Pelajar. Membalik nilai boolean `is_active` dan mengembalikan flash message sesuai status baru (`diaktifkan` / `dinonaktifkan`).
+- **Breakdown Query & Transaksi:**
+  - `index()`: Menjalankan `Profile::with('user:id,username,email')->where('role', UserRole::Validator)->orderByDesc('created_at')->get()` — menggunakan proyeksi kolom terbatas pada relasi `user` sehingga `password` hash dan `remember_token` tidak ikut dimuat, serta mencegah N+1 query.
+  - `store()`: Aturan validasi menjalankan `SELECT EXISTS` untuk mengecek keunikan `username` dan `email` di tabel `users`. Kemudian di dalam `DB::transaction()`, mengeksekusi `User::create(...)` diikuti `Profile::create(['id' => $user->id, ...])` secara atomik sehingga tidak pernah tercipta baris `users` yatim tanpa `profiles`.
+  - `toggleStatus()`: Menjalankan satu query `UPDATE profiles SET is_active = ? WHERE id = ?` melalui `$profile->update(['is_active' => ! $profile->is_active])`. Perubahan ini langsung dibaca oleh middleware `EnsureUserHasRole` pada request Validator berikutnya.
+
+#### 2. `resources/js/Pages/Admin/Validators.jsx`
+- **Fungsi & Tujuan:** Antarmuka React untuk halaman Manajemen Akun Validator (`/admin/validators`), menyediakan formulir pembuatan akun Validator baru serta daftar akun lengkap dengan indikator status dan tombol toggle aktif/nonaktif.
+- **Penjelasan Kode:**
+  - Menggunakan `useForm` Inertia dengan field `full_name`, `username`, `email`, dan `password`. `handleSubmit` mengirim `POST /admin/validators` dan memanggil `reset()` pada callback `onSuccess` agar formulir kembali bersih.
+  - **Formulir Tambah Validator:** Grid 2 kolom responsif (`grid-cols-1 md:grid-cols-2`) dengan input berdimensi nyaman (`h-12`) untuk Nama Lengkap, Username, Email (opsional, tanpa atribut `required`), dan Password Awal. Setiap field menampilkan pesan error validasi server disertai ikon `AlertCircle`.
+  - **Daftar Akun Validator:** Merender `<EmptyState />` bila `validators.length === 0`. Bila ada data, merender daftar kartu berisi nama lengkap, `@username` (dan `email` bila ada), lencana status yang memadukan warna token (`bg-success-tint`/`bg-brand-tint`), ikon (`CheckCircle2`/`XCircle`), dan teks (`Aktif`/`Nonaktif`), serta tombol `TactileButton` (`min-h-11`) yang memicu `router.patch('/admin/validators/${validator.id}/toggle-status')`.
+
+#### 3. `routes/web.php`
+- **Fungsi & Tujuan:** Menggantikan rute placeholder `/admin` dari Modul 03 dengan definisi lengkap seluruh endpoint Panel Admin di bawah satu grup rute terproteksi.
+- **Penjelasan Kode:**
+  - **Import Controller:** Mengimpor 6 controller Admin (`DashboardController`, `AdminDictionaryController` sebagai alias `DictionaryController`, `LessonBuilderController`, `AdminQuizController` sebagai alias `QuizController`, `UnitController`, dan `ValidatorManagementController`) agar tidak bentrok nama dengan controller Learner.
+  - **Grup Rute `admin.*`:** Dibungkus `Route::middleware(['auth', 'role:admin'])->prefix('admin')->name('admin.')` sehingga seluruh 33 rute di dalamnya otomatis terproteksi autentikasi, peran `admin`, dan status akun aktif (`is_active`) di server:
+    - Dasbor: `GET /admin` (`admin.dashboard`).
+    - Kurikulum & Bagian: CRUD `units` (`index`, `store`, `update`, `destroy`) dan tambah/hapus pelajaran (`units/{unit}/lessons`, `lessons/{lesson}`).
+    - LessonBuilder: `edit`/`update` pelajaran, CRUD + `PATCH reorder` aktivitas, `PUT` materi aktivitas, CRUD soal latihan (`activities/{activity}/questions`, `lesson-questions/{question}`), serta aksi siklus validasi (`submit-review`, `cancel-review`, `publish`).
+    - Kuis Bagian: `GET /admin/quizzes`, `POST .../questions/import` (ditempatkan sebelum rute `questions` umum), CRUD soal kuis (`quizzes/{quiz}/questions`, `quiz-questions/{question}`), serta aksi siklus validasi kuis.
+    - Validator: `GET`/`POST /admin/validators` dan `PATCH /admin/validators/{profile}/toggle-status`.
+    - Kamus Mandiri: CRUD `/admin/kamus` beserta `submit-review` dan `cancel-review`.
+
+#### 4. `tests/Feature/AdminContentManagementTest.php`
+- **Fungsi & Tujuan:** Rangkaian tes fitur Pest end-to-end untuk memverifikasi seluruh kontrak perilaku Panel Admin, integritas validasi soal, penguncian status, auto-versioning, re-indexing urutan, serta RBAC di sisi server.
+- **Penjelasan Kode:**
+  - **Test 1 (`admin can build lesson activities, reorder them, manage validators, and version published edits`):** Menjalankan seeder awal, masuk sebagai `admin`, menambah 2 aktivitas (`material` dan `exercise`), membalik urutan via `PATCH .../reorder` dan memverifikasi `order_number` berubah (`1` dan `2`), menambah soal pilihan ganda, mengubah status pelajaran ke `Published` lalu menyunting metadata untuk membuktikan `content_version` naik menjadi `2` dan status kembali ke `Draft`. Dilanjutkan membuat akun Validator tanpa email (`email` bernilai `null`, `is_active` bernilai `true`) lalu memverifikasi `toggle-status` mengubah `is_active` menjadi `false`.
+  - **Test 2 (`admin cannot submit unit quiz for review unless it has 15 to 20 questions mapped to unit lessons`):** Menambahkan 14 soal ke Kuis Bagian 1, memastikan `POST .../submit-review` ditolak dengan error sesi `'questions'`, lalu menambahkan soal ke-15 dan memverifikasi pengajuan berhasil tanpa error dengan status berubah menjadi `ContentStatus::PendingReview`.
+  - **Test 3 (`admin can save complete material activity with vocabularies and examples`):** Membuat aktivitas materi lalu mengirim `PUT /admin/activities/{id}/material` lengkap dengan judul, instruksi, durasi estimasi, isi, catatan, kosakata (termasuk `source_note`), dan contoh kalimat, lalu memverifikasi seluruh relasi tersimpan akurat di database.
+  - **Test 4 (`admin can create all 4 structured question types and scoring service grades each accurately`):** Membuat masing-masing 1 soal untuk keempat tipe (`MultipleChoice`, `WordOrder`, `Matching`, `FillBlank`) lalu memverifikasi langsung terhadap `ScoringService::gradeQuestion()` — termasuk penilaian benar/salah `WordOrder` (`0.0` poin jika urutan salah) dan penilaian parsial `Matching` (`5.0` dari `10` poin ketika 1 dari 2 pasangan benar).
+  - **Test 5 (`admin rejects malformed question payloads and mismatched activity actions`):** Menguji seluruh guard negatif: menolak tambah soal pada aktivitas `Material` dan menolak simpan materi pada aktivitas `Exercise` (`errors('activity')`), menolak `correct_option` tidak dikenal pada `MultipleChoice`, menolak target kanan duplikat pada `Matching`, menolak template tanpa `___` pada `FillBlank`, serta menolak ID kata tidak dikenal dan ID kata duplikat pada `WordOrder`.
+  - **Test 6 (`admin can create additional unit beyond 5 and view units with quiz question counts`):** Membuat Unit ke-6 via `POST /admin/units`, memverifikasi `status = Published` beserta `UnitQuiz` pendamping (`Draft`, `passing_score = 75.0`), lalu memverifikasi halaman Inertia `Admin/Units` menampilkan 6 unit dengan `units.5.quiz.questions_count = 0`.
+  - **Test 7 (`admin can delete unit and lesson safely, reindexing remaining order numbers and blocking pending review`):** Mengubah Pelajaran 2 di Unit 2 menjadi `PendingReview`, memverifikasi penghapusan pelajaran maupun unitnya ditolak (`errors('lesson')` dan `errors('unit')`), mengembalikan ke `Draft`, menghapus pelajaran dan memverifikasi `order_number` pelajaran tersisa ter-reindex rapi `[1, 2, 3, 4]`, lalu menghapus Unit 2 dan memverifikasi unit tersisa ter-reindex `[1, 2, 3, 4]`.
+  - **Test 8 (`admin can update unit title and description, rejects empty title, and blocks non-admin`):** Memverifikasi RBAC menolak `validator` dengan HTTP `403` (`assertForbidden`), menolak judul kosong/spasi dengan error `'title'`, memverifikasi pembaruan judul & deskripsi tersimpan, serta memastikan props Inertia `Admin/Units` merefleksikan judul baru pada `units.0.title`.
+- **Breakdown Query & Transaksi:**
+  - Setiap test case memakai `$this->seed([InitialAdminSeeder::class, InitialCurriculumSeeder::class])` pada database pengujian yang terisolasi, lalu membaca ulang state aktual dari database melalui `fresh()`, `refresh()`, `firstOrFail()`, `where(...)->orderBy('order_number')->pluck('order_number')`, dan `assertInertia(...)` untuk memastikan seluruh mutasi dan transaksi pada controller/service benar-benar terkomit ke database.
 
 ### Checkpoint Verifikasi
 
